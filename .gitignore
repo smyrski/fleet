@@ -17,3 +17,6 @@
 /config/credentials/*.key
 __pycache__/
 *.pyc
+
+# Ruby LSP custom bundle
+/.ruby-lsp/
