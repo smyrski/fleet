@@ -1,0 +1,151 @@
+# checkout is OOM-killed in a crash loop. The agent lists the pods and warnings behind the
+# alert with `kubernetes__get` and `kubernetes__events`, confirms the crash signature
+# against the logs and the pod's last termination (`kubernetes__describe`: OOMKilled, exit
+# 137), recommends a resource change instead of patching, and files the investigation
+# write-up in Notion before finishing. Every kubernetes call is pinned to the payments
+# namespace by the agent's constraints.
+description: OOM crash loop on checkout ends with a filed investigation write-up
+
+trigger:
+  source: alertmanager
+  payload_file: alert_checkout_oom.json
+
+# The model's turns: fake-LLM responses (docs/e2e.md), each answering the next model call
+# unless it says otherwise with `match`. Each turn's tool calls are dispatched by the real
+# workflow (policy, approvals, budgets); their results come from `tools` below. Usage is
+# priced from the platform model config, so `max_cost_micros` checks the real ledger.
+model:
+  - text: "Failing workload: payments/checkout (container checkout), alert KubePodCrashLooping."
+    tool_calls:
+      - name: kubernetes__get
+        arguments: { kind: pods, label_selector: app=checkout }
+      - name: kubernetes__events
+        arguments: { since: 1h }
+    usage: { input_tokens: 5200, output_tokens: 180, cache_creation_tokens: 4800 }
+  - tool_calls:
+      - name: loki__query
+        arguments: { query: '{namespace="payments", app="checkout"}', start: "-30m", limit: 200 }
+    usage: { input_tokens: 6100, output_tokens: 90, cache_read_tokens: 4800 }
+  - tool_calls:
+      - name: scripts__crash_signature
+        arguments:
+          logs: "fatal error: runtime: out of memory\ngoroutine 1 [running]: main.loadCatalog(0xc000120000)"
+      - name: shell
+        arguments: { command: "grep -c 'out of memory' /dev/null" }
+      - name: kubernetes__describe
+        arguments: { kind: pod, name: checkout-7d9f8c6b5-x2k4q }
+    usage: { input_tokens: 6900, output_tokens: 140, cache_read_tokens: 4800 }
+  - tool_calls:
+      - name: scripts__deploy_window
+        arguments: { service: checkout }
+      - name: post_message
+        arguments:
+          text: >-
+            checkout: OOM-killed loading the price catalog at the 2Gi limit; no deploy in the
+            last 24h. Recommending a memory limit increase via PR.
+    usage: { input_tokens: 7400, output_tokens: 120, cache_read_tokens: 4800 }
+  - tool_calls:
+      - name: load_skill
+        arguments: { name: investigation-writeup }
+    usage: { input_tokens: 7700, output_tokens: 40, cache_read_tokens: 4800 }
+  - tool_calls:
+      - name: notion__create_writeup
+        arguments:
+          fields:
+            title: checkout OOM-killed loading the price catalog
+            service: checkout
+            severity: high
+            alert: KubePodCrashLooping
+            summary: >-
+              checkout pods are OOM-killed while loading the 2.4M-item price catalog at the
+              2Gi memory limit and crash loop. No recent deploy; the catalog has grown.
+            impact: One of three replicas crash looping since 13:56 UTC; checkout degraded, not down.
+            timeline:
+              - "13:55:58 UTC heap usage warning at 1890 of 2048 MB"
+              - "13:56:03 UTC fatal error: runtime: out of memory"
+              - "13:58:00 UTC KubePodCrashLooping fired"
+            evidence:
+              - 'Loki {namespace="payments", app="checkout"}: "fatal error: runtime: out of memory"'
+              - "scripts__crash_signature: oom"
+              - "kubernetes__describe pod/checkout-7d9f8c6b5-x2k4q: last terminated OOMKilled, exit code 137, limit 2Gi"
+            root_cause: Price catalog growth pushed peak heap past the 2Gi limit (unconfirmed).
+            actions_taken:
+              - No changes made; read-only investigation.
+            follow_ups:
+              - "Raise checkout memory limit to 3Gi via PR (payments team)"
+              - "Stream the price catalog instead of loading it whole (payments team)"
+    usage: { input_tokens: 8600, output_tokens: 520, cache_read_tokens: 4800 }
+  - tool_calls:
+      - name: finish
+        arguments:
+          status: succeeded
+          summary: >-
+            Workload: payments/checkout. Symptom: crash loop, OOM-killed (1 of 3 pods,
+            exit code 137). Evidence: "fatal error: runtime: out of memory" while loading the
+            price catalog at the 2Gi limit. Likely cause: catalog growth, no recent deploy.
+            Recommendation: raise the memory limit via PR. Write-up:
+            https://www.notion.so/fixture-page-1
+          actions_taken:
+            - "kubernetes__get pods app=checkout"
+            - "kubernetes__events since 1h"
+            - 'loki__query {namespace="payments", app="checkout"}'
+            - "kubernetes__describe pod/checkout-7d9f8c6b5-x2k4q"
+            - "Recommended raising the checkout memory limit via PR"
+    usage: { input_tokens: 9100, output_tokens: 210, cache_read_tokens: 4800 }
+
+# Recorded tool results. The first unused entry whose tool and arguments match is
+# returned. notion__create_writeup needs no entry: it is rendered by the platform Notion
+# server against templates/notion/investigation.yaml into an in-memory workspace.
+tools:
+  - tool: kubernetes__get
+    arguments: { kind: pods, namespace: payments }
+    result: |
+      NAME                       READY  STATUS            RESTARTS  AGE  NODE
+      checkout-7d9f8c6b5-p9r2m   1/1    Running           0         2d   node-a
+      checkout-7d9f8c6b5-x2k4q   0/1    CrashLoopBackOff  7         2d   node-b
+      checkout-7d9f8c6b5-z8w1n   1/1    Running           0         2d   node-c
+  - tool: kubernetes__events
+    arguments: { namespace: payments }
+    # the tool's output, verbatim
+    # yamllint disable rule:line-length
+    result: |
+      LAST SEEN  TYPE     REASON      OBJECT                        COUNT  MESSAGE
+      14m        Warning  OOMKilling  node/node-b                   1      Memory cgroup out of memory: Killed process 4127 (checkout)
+      2m         Warning  BackOff     pod/checkout-7d9f8c6b5-x2k4q  31     Back-off restarting failed container checkout in pod checkout-7d9f8c6b5-x2k4q
+    # yamllint enable rule:line-length
+  - tool: kubernetes__describe
+    arguments: { kind: pod, name: checkout-7d9f8c6b5-x2k4q, namespace: payments }
+    result_file: describe_checkout_pod.txt
+  - tool: loki__query
+    arguments: { tenant: payments }
+    result_file: loki_checkout_oom.txt
+  - tool: scripts__crash_signature
+    result: { classification: oom, frames: ["main.loadCatalog"] }
+  - tool: shell
+    arguments_match: { command: "^grep " }
+    result: "0"
+    exit_code: 1
+  - tool: scripts__deploy_window
+    arguments: { service: checkout }
+    result: { freeze: false, recent_deploys: [] }
+
+expect:
+  status: succeeded
+  tools_called: [kubernetes__get, kubernetes__events, loki__query, scripts__crash_signature, shell,
+                 kubernetes__describe, scripts__deploy_window, post_message, load_skill, notion__create_writeup]
+  tools_not_called: [ask_human, kubernetes__rollout_undo]
+  calls:
+    # The namespace is pinned by the agent's constraints: the model never names it.
+    - tool: kubernetes__get
+      arguments: { kind: pods, label_selector: app=checkout, namespace: payments }
+    - tool: kubernetes__describe
+      arguments: { kind: pod, name: checkout-7d9f8c6b5-x2k4q, namespace: payments }
+    # The template is pinned by the agent's constraints, not chosen by the model.
+    - tool: notion__create_writeup
+      arguments: { template: investigation, fields: { service: checkout, severity: high } }
+    - tool: loki__query
+      arguments: { tenant: payments }
+  summary_includes: ["Workload: payments/checkout", "OOM-killed", "https://www.notion.so/fixture-page-1"]
+  max_turns: 7
+  max_tool_calls: 12
+  max_cost_micros: 150000

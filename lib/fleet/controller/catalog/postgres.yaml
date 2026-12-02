@@ -1,0 +1,237 @@
+apiVersion: fleet/v1
+kind: Tool
+metadata:
+  name: postgres
+  owners: ["@platform-sre"]
+  description: >-
+    Read, monitor and (with approval) change a Postgres database through the platform postgres
+    tool service (lib/fleet/mcp/postgres, ADR-0011 §2). It connects as the run's per-run
+    database user from Vault's database engine, to the credential's target; there is no psql.
+spec:
+  # Served by the platform over streamable HTTP at <PLATFORM_MCP_BASE_URL>/postgres. The
+  # credential names a credential-free `target` (postgres://host:port/db?sslmode=require),
+  # whose host must be in the platform's FLEET_PG_HOSTS. Bind a read-only role to reads and
+  # a role that may signal backends and change data to writes:
+  # `credentials: { read: [db-ro], write: [db-rw] }` (docs/author-guide.md has the role SQL).
+  credentials:
+    - engine: database
+      inject: DATABASE_URL
+  tools:
+    query:
+      risk: read
+      timeout: 150s
+      max_output: 64KB
+      description: >-
+        Run one read-only statement (SELECT, WITH, VALUES, TABLE or SHOW) and get its rows: a
+        header of column names, then one line per row with tab-separated values exactly as
+        Postgres printed them (COPY text format: \N is NULL; tabs and newlines in values are
+        escaped). At most max_rows rows (default 100) come back, and the output says how many
+        more there were. It runs in a READ ONLY transaction that is always rolled back, with a
+        statement timeout; one statement per call.
+      input_schema:
+        type: object
+        required: [sql]
+        additionalProperties: false
+        properties:
+          sql: { type: string, description: "One read-only SQL statement, e.g. SELECT count(*) FROM orders." }
+          max_rows: { type: integer, minimum: 1, maximum: 1000, description: "Rows to return (default 100)." }
+          timeout_seconds:
+            type: integer
+            minimum: 1
+            maximum: 120
+            description: Statement timeout (default the platform's, 30s).
+          schema: { type: string, description: "search_path for the statement (default the role's)." }
+          target: { type: string, description: "The database (default the credential's target)." }
+    explain:
+      risk: read
+      timeout: 150s
+      max_output: 64KB
+      description: >-
+        The query plan of one statement (EXPLAIN, FORMAT TEXT) without running it. ANALYZE is
+        never run: pass the statement alone, without EXPLAIN. Use it to see why a query is slow
+        (sequential scans, row estimates, missing indexes).
+      input_schema:
+        type: object
+        required: [sql]
+        additionalProperties: false
+        properties:
+          sql: { type: string, description: "The statement to plan, without EXPLAIN." }
+          verbose: { type: boolean, description: "EXPLAIN VERBOSE (output columns, schema-qualified names)." }
+          timeout_seconds: { type: integer, minimum: 1, maximum: 120 }
+          schema: { type: string }
+          target: { type: string }
+    tables:
+      risk: read
+      timeout: 60s
+      max_output: 64KB
+      description: >-
+        Tables, views and materialized views with their kind, approximate row count (from the
+        planner's statistics) and total size, by schema. System schemas are left out.
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          schema: { type: string, description: "Only this schema." }
+          name_like: { type: string, description: "ILIKE pattern on the name, e.g. %order%." }
+          limit: { type: integer, minimum: 1, maximum: 1000, description: "Maximum rows (default 200)." }
+          target: { type: string }
+    describe_table:
+      risk: read
+      timeout: 60s
+      max_output: 64KB
+      description: >-
+        One table: its columns (type, nullability, default), indexes (with definitions),
+        constraints, approximate row count and size.
+      input_schema:
+        type: object
+        required: [table]
+        additionalProperties: false
+        properties:
+          table: { type: string, description: "Table name, or schema.table." }
+          schema: { type: string, description: "The table's schema (default: the search_path's)." }
+          target: { type: string }
+    activity:
+      risk: read
+      timeout: 60s
+      max_output: 64KB
+      description: >-
+        Client sessions in the database (pg_stat_activity), oldest transaction first: pid, user,
+        application, state, wait event, transaction and query age, backend_start, query_start
+        and the start of the query text. By default sessions that are not idle. Pass a row's
+        pid, backend_start (and query_start) to cancel_backend or terminate_backend.
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          state:
+            type: string
+            enum: [busy, active, idle, idle_in_transaction, all]
+            description: Which sessions (default busy, everything but idle).
+          min_duration_seconds:
+            type: integer
+            minimum: 0
+            description: Only sessions whose current query started at least this long ago.
+          query_chars: { type: integer, minimum: 20, maximum: 2000, description: "Query text kept (default 200)." }
+          limit: { type: integer, minimum: 1, maximum: 500, description: "Maximum sessions (default 50)." }
+          target: { type: string }
+    locks:
+      risk: read
+      timeout: 60s
+      max_output: 64KB
+      description: >-
+        Who blocks whom (pg_blocking_pids): each blocking session that is not itself waiting,
+        with the sessions waiting on it indented beneath, what lock they wait for, and their
+        pid, backend_start and query_start for cancel_backend or terminate_backend.
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          query_chars: { type: integer, minimum: 20, maximum: 2000 }
+          target: { type: string }
+    slow_queries:
+      risk: read
+      timeout: 60s
+      max_output: 64KB
+      description: >-
+        The statements with the most total time (or mean time, or calls) in this database since
+        statistics were last reset, from pg_stat_statements: calls, total and mean milliseconds,
+        rows, query text. Says so plainly when the extension is not installed.
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          sort: { type: string, enum: [total_time, mean_time, calls], description: "Default total_time." }
+          limit: { type: integer, minimum: 1, maximum: 500, description: "Default 50." }
+          query_chars: { type: integer, minimum: 20, maximum: 2000 }
+          target: { type: string }
+    replication:
+      risk: read
+      timeout: 30s
+      description: >-
+        Replication lag. On a primary: each streaming standby's state and lag (bytes and time)
+        and the replication slots' retained WAL. On a replica: how far replay is behind (age of
+        the last replayed transaction, received vs replayed WAL) and the WAL receiver's state.
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          target: { type: string }
+    cancel_backend:
+      risk: write
+      idempotent: true
+      timeout: 30s
+      description: >-
+        Cancel a session's running query (pg_cancel_backend); the session stays connected. Pass
+        pid, backend_start and query_start from activity or locks: nothing is done unless that
+        session still runs that query. Needs approval.
+      input_schema:
+        type: object
+        required: [pid, backend_start, query_start]
+        additionalProperties: false
+        properties:
+          pid: { type: integer }
+          backend_start: { type: string, description: "The session's backend_start, as activity printed it." }
+          query_start: { type: string, description: "The query's query_start, as activity printed it." }
+          target: { type: string }
+    # terminate_backend and execute always need a person (ADR-0011 §2): destructive is the
+    # catalog's class for that, which no agent can except; the service also refuses them
+    # without the call's approval token.
+    terminate_backend:
+      risk: destructive
+      idempotent: true
+      timeout: 30s
+      description: >-
+        End a session (pg_terminate_backend), rolling back its open transaction and releasing
+        its locks. Pass pid and backend_start from activity or locks: nothing is done unless the
+        pid is still that session. Always waits for a person's approval.
+      input_schema:
+        type: object
+        required: [pid, backend_start]
+        additionalProperties: false
+        properties:
+          pid: { type: integer }
+          backend_start: { type: string, description: "The session's backend_start, as activity printed it." }
+          target: { type: string }
+    execute:
+      risk: destructive
+      idempotent: false
+      timeout: 150s
+      description: >-
+        Run one data-changing statement (INSERT, UPDATE, DELETE, ...) in a transaction of its
+        own, with a statement timeout, and commit it. Returns the command tag, the rows affected
+        and any RETURNING rows. One statement per call; no transaction control. Always waits
+        for a person's approval. It runs at most once per approval; write it so that running it
+        twice is harmless (a WHERE that no longer matches, ON CONFLICT DO NOTHING).
+      input_schema:
+        type: object
+        required: [sql]
+        additionalProperties: false
+        properties:
+          sql: { type: string, description: "One data-changing SQL statement." }
+          timeout_seconds: { type: integer, minimum: 1, maximum: 120 }
+          schema: { type: string }
+          target: { type: string }
+  # What an agent may pin (design §9.2). `target`: must match the bound credential's target
+  # (a URL or host:port/db; a list makes it an enum). `schema`: a name pins every call to it,
+  # a list makes it an enum; tables and describe_table stay inside it, and query, explain and
+  # execute run with it as search_path (the role's grants are the access control).
+  constraints_schema:
+    target: { type: [string, array], items: { type: string } }
+    schema: { type: [string, array], items: { type: string } }
+  # OpenAPPA contracts (design §9.6; shapes as verified against OpenAPPA v0.38.1, ADR-0008
+  # appendix). Rows, query texts and object comments are written by applications and their
+  # users, so every read lowers trust and narrows the audience to the organization. Writes
+  # mutate the database and need trusted data, so a person approves them even when an agent
+  # excepts cancel_backend from the YAML approval default: every run starts untrusted (ADR-0012).
+  contracts:
+    query: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    explain: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    tables: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    describe_table: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    activity: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    locks: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    slow_queries: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    replication: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    cancel_backend: { delta: {}, requires: { trust: trusted }, effects: [mutate] }
+    terminate_backend: { delta: {}, requires: { trust: trusted }, effects: [mutate] }
+    execute: { delta: {}, requires: { trust: trusted }, effects: [mutate] }

@@ -1,0 +1,143 @@
+# Local development services for `bin/dev` (README "Run fleet locally"). Normally driven by
+# `bin/dev up`, which runs:
+#
+#   podman compose -p fleet-dev -f compose.dev.yaml [--profile ...] up -d
+#
+# Unlike compose.e2e.yaml, state persists: Postgres and Temporal keep their data on named
+# volumes until `bin/dev reset`. Host ports are fixed so bookmarks keep working, bound on
+# 127.0.0.1, and chosen away from the usual defaults so they do not collide with other
+# projects; set the FLEET_DEV_*_PORT variables to move one. `bin/dev up` checks every port
+# first and stops with the variable to set when something else holds it. Images are pinned
+# as in compose.e2e.yaml.
+
+name: ${FLEET_DEV_PROJECT:-fleet-dev}
+
+services:
+  # Control-plane registry (Rails `development` with DATABASE_URL pointing here).
+  postgres:
+    image: docker.io/library/postgres:17.6-alpine
+    environment:
+      POSTGRES_USER: fleet
+      POSTGRES_PASSWORD: fleet
+      POSTGRES_DB: fleet_dev
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${FLEET_DEV_POSTGRES_PORT:-55432}:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "fleet", "-d", "fleet_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Temporal dev server with its web UI, persisted to a SQLite file on a volume.
+  temporal:
+    image: docker.io/temporalio/temporal:1.9.1
+    command:
+      - server
+      - start-dev
+      - --ip
+      - 0.0.0.0
+      - --ui-ip
+      - 0.0.0.0
+      - --ui-port
+      - "8233"
+      - --db-filename
+      - /var/lib/temporal/temporal.db
+      - --log-level
+      - warn
+    volumes:
+      - temporal-data:/var/lib/temporal
+    ports:
+      - "127.0.0.1:${FLEET_DEV_TEMPORAL_PORT:-57233}:7233"
+      - "127.0.0.1:${FLEET_DEV_TEMPORAL_UI_PORT:-58233}:8233"
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "127.0.0.1:7233"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # An SQS-compatible queue for queue triggers (design §7.5): ElasticMQ, in memory.
+  # `bin/dev up` creates the example queue on it.
+  sqs:
+    image: docker.io/softwaremill/elasticmq-native:1.7.1@sha256:e4580ab9ad1bd5cd37b4ba04911bc5ccc8cd2d9ab4de56ece65acee71c24e05c
+    ports:
+      - "127.0.0.1:${FLEET_DEV_SQS_PORT:-59324}:9324"
+
+  # The scripted fake model provider (FLEET_DEV_LLM=fake, the default; profile `fake-llm`),
+  # started with deploy/dev/fake_llm.yaml loaded. Same image and mounts as compose.e2e.yaml.
+  fake-llm:
+    image: localhost/fleet/e2e-fake-llm:1
+    profiles: ["fake-llm"]
+    build:
+      context: spec/e2e/fake_llm
+      dockerfile: Containerfile
+    environment:
+      FAKE_LLM_PORT: "8080"
+      FAKE_LLM_SCRIPT: /app/deploy/dev/fake_llm.yaml
+    volumes:
+      - ./lib:/app/lib:ro
+      - ./bin:/app/bin:ro
+      - ./deploy/dev:/app/deploy/dev:ro
+    ports:
+      - "127.0.0.1:${FLEET_DEV_FAKE_LLM_PORT:-58080}:8080"
+
+  # A separate source database for database triggers (FLEET_DEV_SOURCE_DB=1; profile
+  # `source-db`): what an agent's `type: database` trigger polls.
+  source-db:
+    image: docker.io/library/postgres:17.6-alpine
+    profiles: ["source-db"]
+    environment:
+      POSTGRES_USER: source
+      POSTGRES_PASSWORD: source
+      POSTGRES_DB: source
+    volumes:
+      - source-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${FLEET_DEV_SOURCE_DB_PORT:-55433}:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "source", "-d", "source"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Dev-mode Vault (FLEET_DEV_VAULT=1; profile `vault`), in memory. Root token: `root`.
+  vault:
+    image: docker.io/hashicorp/vault:1.20.4
+    profiles: ["vault"]
+    command: ["server", "-dev", "-dev-root-token-id=root", "-dev-listen-address=0.0.0.0:8200"]
+    cap_add: ["IPC_LOCK"]
+    ports:
+      - "127.0.0.1:${FLEET_DEV_VAULT_PORT:-58200}:8200"
+
+  # The real OpenAPPA runtime (FLEET_DEV_APPA=1; profile `appa`), pinned by digest as in
+  # compose.e2e.yaml. `bin/dev up` writes the policy it loads (the example agent's generated
+  # appa.toml) and names it in FLEET_DEV_APPA_CONFIG.
+  appa:
+    image: europe-west1-docker.pkg.dev/friendly-path-465518-r6/appa-public/appa-runtime:v0.38.1@sha256:6f41d54852b06a87c786ab4a81be9f63e9b5cd18980225a590f07e36f1eac53d
+    profiles: ["appa"]
+    command: ["runtime", "--adapter", "kagent", "--config", "/etc/fleet-appa/appa.toml",
+              "--db", "/var/lib/appa/appa.db", "--listen", "0.0.0.0:18787"]
+    read_only: true
+    tmpfs:
+      - /var/lib/appa:mode=1777
+      - /tmp
+    volumes:
+      - ${FLEET_DEV_APPA_CONFIG:-./policies/appa/platform.toml}:/etc/fleet-appa/appa.toml:ro
+    ports:
+      - "127.0.0.1:${FLEET_DEV_APPA_PORT:-58787}:18787"
+
+  # Forwards the runtime's 127.0.0.1:18788 (its authority binding) to the relay a local
+  # sandbox serves on the host (FLEET_DEV_APPA_RELAY_PORT), as in compose.e2e.yaml.
+  appa-loopback:
+    image: docker.io/alpine/socat:1.8.0.3@sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e
+    profiles: ["appa"]
+    network_mode: "service:appa"
+    depends_on: [appa]
+    command: ["TCP-LISTEN:18788,bind=127.0.0.1,fork,reuseaddr",
+              "TCP:host.containers.internal:${FLEET_DEV_APPA_RELAY_PORT:-58788}"]
+
+volumes:
+  postgres-data:
+  temporal-data:
+  source-data:

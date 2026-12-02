@@ -1,0 +1,62 @@
+# Single-use approval tokens end to end (ADR-0011): the agent files a write-up through the
+# notion tool service. create_writeup is a write, so it waits for a person, and its write
+# binding is approval-gated: the service leases it only for the call that consumes the
+# approval's token. spec/e2e/tool_services_spec.rb copies this agent with a fresh name and
+# points the credentials' paths at secrets it writes to dev Vault.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-approvaltoken
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent for single-use approval tokens; an approved Notion write-up.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    mcp:
+      - ref: notion
+        allow: [create_writeup]
+        constraints:
+          create_writeup: { template: investigation }
+        credentials:
+          read: [notion-ro]
+          write: [notion-rw]
+    builtins: [finish]
+
+  credentials:
+    - name: notion-ro
+      engine: kv
+      path: secret/fleet/e2e/e2e-approvaltoken/notion-ro
+    - name: notion-rw
+      engine: kv
+      path: secret/fleet/e2e/e2e-approvaltoken/notion-rw
+      require_approval: true
+
+  approvals:
+    approvers: ["@fleet-platform"]
+    timeout: 10m
+    on_timeout: deny
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 6
+    max_tool_calls: 6
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

@@ -1,0 +1,13 @@
+#!/usr/bin/env ruby
+# typed: strict
+# frozen_string_literal: true
+
+# Prometheus MCP server over stdio, for local development only. In the platform the same
+# MCP::Server (Fleet::MCP::Prometheus#server) is mounted in the Rails app at /mcp/prometheus.
+# Env: PROMETHEUS_URL (required), PROMETHEUS_TENANT, PROMETHEUS_TOKEN or
+# PROMETHEUS_USERNAME/PROMETHEUS_PASSWORD, PROMETHEUS_MAX_BYTES.
+
+$LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
+require "fleet/mcp/prometheus"
+
+MCP::Server::Transports::StdioTransport.new(Fleet::MCP::Prometheus.from_env.server).open

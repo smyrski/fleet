@@ -1,0 +1,52 @@
+# The GitHub engine end to end (design §10): the gh script is bound a github credential scoped
+# to two repositories and read permissions. The sandbox asks the gateway's broker for it,
+# which mints an installation token from the fake GitHub API with the app's key from dev
+# Vault. spec/e2e/credential_engines_spec.rb copies this agent with a fresh name.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-gh
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent for GitHub App installation tokens.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    scripts:
+      - path: scripts/gh.rb
+        credentials: [gh-read]
+    builtins: [finish]
+
+  credentials:
+    - name: gh-read
+      engine: github
+      repos: [e2e-org/api, e2e-org/web]
+      permissions: { contents: read, pull_requests: read }
+    - name: gh-unused
+      engine: github
+      repos: [e2e-org/secrets]
+      permissions: { contents: write }
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 4
+    max_tool_calls: 4
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

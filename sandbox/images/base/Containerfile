@@ -1,0 +1,69 @@
+# Fleet sandbox base image (design §9.1, ADR-0004).
+#
+# Runs as a non-root user with a read-only root filesystem: everything the worker and the
+# tools write goes under /tmp (the pod mounts a size-capped tmpfs there). Gems, the app, the
+# Python SDK are baked in read-only. No operational CLIs (ADR-0011): the shell runs text
+# tools only, each command in a network namespace of its own (`unshare --net` in an
+# unprivileged user namespace; Fleet::Sandbox::Shell). Entry point: bin/fleet-sandbox.
+#
+#   bundle exec rake image:sandbox   # podman; ghcr.io/fleet/sandbox-base:<commit> (IMAGE=... overrides)
+#   podman build -t fleet/sandbox-base:dev -f sandbox/images/base/Containerfile .
+#   podman run --rm --read-only --tmpfs /tmp:rw,size=512m -e FLEET_RUN_ID=... fleet/sandbox-base:dev
+#
+# The build context is the repository root, shared with the platform image
+# (deploy/images/platform/Containerfile); .containerignore trims it.
+
+FROM docker.io/library/ruby:3.4.12-slim-bookworm
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    BUNDLE_WITHOUT="development:test" \
+    BUNDLE_FROZEN=true \
+    BUNDLE_APP_CONFIG=/app/.bundle \
+    GEM_HOME=/usr/local/bundle \
+    GEM_PATH=/usr/local/bundle \
+    HOME=/tmp/fleet/home \
+    TMPDIR=/tmp \
+    XDG_CACHE_HOME=/tmp/fleet/cache \
+    XDG_CONFIG_HOME=/tmp/fleet/config \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPYCACHEPREFIX=/tmp/fleet/pycache \
+    PYTHONPATH=/app/sdk/python \
+    FLEET_PYTHON_SDK=/app/sdk/python \
+    FLEET_SCRATCH_DIR=/tmp/fleet \
+    FLEET_SCRIPTS_PORT=18790
+
+# Runtime libraries and the shell's text tools (util-linux, already in the base, provides
+# unshare). Build tools are installed for native gems and removed after.
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      ca-certificates curl jq python3 libpq5 libsqlite3-0 libyaml-0-2 tini \
+      build-essential libpq-dev libsqlite3-dev libyaml-dev git
+
+WORKDIR /app
+COPY Gemfile Gemfile.lock .ruby-version ./
+RUN set -eux; \
+    bundle install --jobs 4; \
+    rm -rf /usr/local/bundle/cache; \
+    apt-get purge -y --auto-remove build-essential libpq-dev libsqlite3-dev libyaml-dev git; \
+    rm -rf /var/lib/apt/lists/*
+
+COPY bin ./bin
+COPY lib ./lib
+COPY sdk ./sdk
+
+# Non-root user; nothing under /app or /usr/local is writable to it. /tmp is the only
+# writable path and is expected to be a tmpfs mount at run time; the build leaves nothing
+# under it (python's bytecode cache from the apt step), because podman copies an image's
+# /tmp into the tmpfs and root-owned directories there would block the non-root user.
+RUN set -eux; \
+    groupadd --gid 1000 fleet; \
+    useradd --uid 1000 --gid fleet --home-dir /tmp/fleet/home --no-create-home --shell /usr/sbin/nologin fleet; \
+    chmod -R a-w /app /usr/local/bundle; \
+    chmod 0755 /app/bin/*; \
+    rm -rf /tmp/* /tmp/.[!.]*
+
+USER 1000:1000
+EXPOSE 18790
+ENTRYPOINT ["/usr/bin/tini", "--", "/app/bin/fleet-sandbox"]

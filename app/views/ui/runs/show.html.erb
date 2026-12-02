@@ -1,0 +1,230 @@
+<% content_for :title, "Run #{run.run_id}" %>
+<h1 class="mono"><%= run.run_id %> <%= status_badge(run.status) %></h1>
+<dl class="meta">
+  <dt>Agent</dt>
+  <dd>
+    <a href="<%= ui_agent_path(run.agent.team, run.agent.name) %>"><%= run.agent %></a>
+    (team <a href="<%= ui_team_path(run.agent.team) %>"><%= run.agent.team %></a>)
+  </dd>
+  <dt>Bundle</dt><dd class="mono" title="<%= run.bundle_hash %>"><%= short_hash(run.bundle_hash) %></dd>
+  <dt>Trigger</dt><dd><%= trigger_source || "unknown source" %> <span class="mono">(<%= run.trigger_id %>)</span></dd>
+  <dt>Started</dt><dd><%= at(run.started_at) %></dd>
+  <dt>Finished</dt><dd><%= at(run.finished_at) %> (<%= duration(run.started_at, run.finished_at) %>)</dd>
+  <dt>Progress</dt><dd><%= run.turns %> turns, <%= run.tool_calls %> tool calls, epoch <%= run.epoch %></dd>
+  <dt>Spend</dt><dd><%= usd(run.spend_usd_micros) %> recorded on the run (its subagents rolled up); <%= usd(ledger_total) %> in the ledger for the run and every subagent below it</dd>
+  <dt>Lineage</dt>
+  <dd>
+    root <a class="mono" href="<%= ui_run_path(run.lineage.root_run_id) %>"><%= run.lineage.root_run_id %></a>,
+    depth <%= run.lineage.depth %>
+    <% if run.lineage.parent_run_id %>
+      , parent <a class="mono" href="<%= ui_run_path(run.lineage.parent_run_id) %>"><%= run.lineage.parent_run_id %></a>
+    <% end %>
+    <% if run.lineage.spawn_binding %>(binding <%= run.lineage.spawn_binding %>)<% end %>
+  </dd>
+  <% if run.outcome %>
+    <dt>Outcome</dt>
+    <dd>
+      <%= run.outcome.status %>: <%= run.outcome.summary %>
+      <% unless run.outcome.actions_taken.empty? %>
+        <ul><% run.outcome.actions_taken.each do |action| %><li><%= action %></li><% end %></ul>
+      <% end %>
+    </dd>
+  <% end %>
+</dl>
+
+<% unless children.empty? %>
+  <h2>Subagents</h2>
+  <table>
+    <thead><tr><th>Run</th><th>Agent</th><th>Status</th><th class="num">Depth</th><th class="num">Spend</th><th>Started</th></tr></thead>
+    <tbody>
+      <% children.each do |child, spend| %>
+        <tr>
+          <td><a class="mono" href="<%= ui_run_path(child.run_id) %>"><%= child.run_id %></a></td>
+          <td><%= child.agent %></td>
+          <td><%= status_badge(child.status) %></td>
+          <td class="num"><%= child.lineage.depth %></td>
+          <td class="num"><%= usd(spend) %></td>
+          <td><%= at(child.started_at) %></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+<% end %>
+
+<h2>Investigation</h2>
+<div class="investigation" <% if run_active?(run.status) %>data-controller="run-stream" data-run-stream-url-value="<%= ui_run_stream_path(run.run_id) %>" data-run-stream-runs-path-value="<%= ui_runs_path %>" data-run-stream-findings-url-value="<%= ui_run_findings_path(run.run_id) %>"<% end %>>
+  <section class="findings-panel">
+    <h3 class="panel-title">Findings</h3>
+    <%= render "ui/runs/findings", run: run, versions: findings %>
+  </section>
+  <% if run_active?(run.status) %>
+    <section class="live-panel">
+      <h3 class="panel-title">Live <span class="live-state" data-run-stream-target="state">connecting…</span></h3>
+      <div class="live-timeline" data-run-stream-target="timeline" aria-live="polite"></div>
+      <noscript><p class="empty">The live view needs JavaScript; reload for the transcript so far.</p></noscript>
+    </section>
+  <% end %>
+</div>
+
+<% if run_active?(run.status) %>
+  <div class="actions">
+    <% %w[pause resume cancel].each do |name| %>
+      <form method="post" action="<%= ui_run_signal_path(run.run_id, name) %>">
+        <%= hidden_field_tag :authenticity_token, form_authenticity_token %>
+        <button type="submit" class="<%= name == "cancel" ? "danger" : "primary" %>"><%= name.capitalize %></button>
+      </form>
+    <% end %>
+  </div>
+<% end %>
+
+<h2>Transcript</h2>
+<% if epochs.empty? %>
+  <p class="empty">No messages recorded yet.</p>
+<% end %>
+<% epochs.each do |epoch, messages| %>
+  <p class="epoch">Epoch <%= epoch %></p>
+  <% messages.each do |message| %>
+    <div class="message message-<%= message.role %>">
+      <div class="role">
+        <%= message.role %> #<%= message.seq %>
+        <% if message.tool_call_id %>· result of <span class="mono"><%= message.tool_call_id %></span><% end %>
+        · <%= at(message.created_at) %>
+      </div>
+      <% unless message.content.empty? %><pre><%= message.content %></pre><% end %>
+      <% message.tool_calls.each do |call| %>
+        <% record = calls_by_id[call.id] %>
+        <% approval = approvals_by_call[call.id] %>
+        <details class="tool-call" open>
+          <summary>
+            <strong class="mono"><%= call.name %></strong> <span class="mono"><%= call.id %></span>
+            <% if record %>· turn <%= record.turn %> · <%= tool_call_status(record) %><% end %>
+          </summary>
+          <pre><%= pretty_json(call.arguments) %></pre>
+          <% if record&.decision %>
+            <p class="decision">Policy: <%= record.decision.action %> by <%= record.decision.source %>: <%= record.decision.reason %></p>
+          <% end %>
+          <% if approval %>
+            <p class="approval">
+              Approval <a class="mono" href="<%= ui_approval_path(approval.request.id) %>"><%= approval.request.id %></a>:
+              <%= decision_summary(approval) %>
+            </p>
+          <% end %>
+        </details>
+      <% end %>
+      <% if message.content_ref %>
+        <p class="truncated">
+          Output truncated.
+          <% if registry_blob?(message.content_ref) %>
+            <a href="<%= ui_run_blob_path(run.run_id, message.content_ref) %>">View the full output</a>
+          <% else %>
+            Full output was kept in the sandbox as <span class="mono"><%= message.content_ref %></span>.
+          <% end %>
+        </p>
+      <% end %>
+    </div>
+  <% end %>
+<% end %>
+
+<h2>Cost per turn</h2>
+<% if costs.empty? %>
+  <p class="empty">No ledger rows for this run.</p>
+<% else %>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th class="num">Turn</th><th>Model</th><th class="num">Input</th><th class="num">Cache read</th>
+          <th class="num">Cache write</th><th class="num">Cache hit</th>
+          <th class="num">Output</th><th class="num">Latency</th><th class="num">Cost</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% costs.each do |cost| %>
+          <tr>
+            <td class="num"><%= cost.turn %></td>
+            <td><%= cost.provider %>/<%= cost.model %></td>
+            <td class="num"><%= cost.usage.input_tokens %></td>
+            <td class="num"><%= cost.usage.cached_tokens %></td>
+            <td class="num"><%= cost.usage.cache_creation_tokens %></td>
+            <td class="num"><%= cache_hit(cost.usage) %></td>
+            <td class="num"><%= cost.usage.output_tokens %></td>
+            <td class="num"><%= cost.latency_ms %> ms</td>
+            <td class="num"><%= usd(cost.cost_usd_micros) %></td>
+          </tr>
+        <% end %>
+        <tr>
+          <th colspan="8">Total</th>
+          <th class="num"><%= usd(costs_total) %></th>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+<% end %>
+
+<h2>Approvals</h2>
+<% if approvals.empty? %>
+  <p class="empty">No approval requests.</p>
+<% else %>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Request</th><th class="num">Turn</th><th>Call</th><th>Reason</th><th>Decision</th></tr></thead>
+      <tbody>
+        <% approvals.each do |approval| %>
+          <tr>
+            <td class="mono"><a href="<%= ui_approval_path(approval.request.id) %>"><%= approval.request.id %></a></td>
+            <td class="num"><%= approval.request.turn %></td>
+            <td class="mono"><%= call_signature(approval.request.call) %></td>
+            <td><%= approval.request.reason %></td>
+            <td><%= decision_summary(approval) %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+<% end %>
+
+<h2>Tool calls</h2>
+<% if tool_calls.empty? %>
+  <p class="empty">No tool call records.</p>
+<% else %>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th class="num">Turn</th><th>Call</th><th>Source</th><th>Server</th><th>Status</th><th>Decision</th><th class="num">Duration</th><th>Credentials</th></tr></thead>
+      <tbody>
+        <% tool_calls.each do |tc| %>
+          <tr>
+            <td class="num"><%= tc.turn %></td>
+            <td class="mono"><%= call_signature(tc.call) %></td>
+            <td><%= tc.source || "—" %></td>
+            <td class="mono"><%= tc.server || "—" %></td>
+            <td><%= tool_call_status(tc) %></td>
+            <td><% if tc.decision %><%= tc.decision.action %> by <%= tc.decision.source %>: <%= tc.decision.reason %><% else %>—<% end %></td>
+            <td class="num"><%= tc.duration_ms %> ms</td>
+            <td><%= tc.credentials_used.empty? ? "—" : tc.credentials_used.join(", ") %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+<% end %>
+
+<h2>Audit timeline</h2>
+<% if audit.empty? %>
+  <p class="empty">No audit events.</p>
+<% else %>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>When</th><th>Event</th><th>Actor</th><th>Detail</th></tr></thead>
+      <tbody>
+        <% audit.each do |event| %>
+          <tr>
+            <td><%= at(event.created_at) %></td>
+            <td><%= event.kind %></td>
+            <td><%= event.actor %></td>
+            <td class="mono"><%= audit_detail(event.detail) %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+<% end %>

@@ -1,0 +1,18 @@
+#!/usr/bin/env ruby
+# typed: strict
+# frozen_string_literal: true
+
+# Control worker: sandbox lifecycle, Vault run tokens, registry writes, notifications, and
+# the reaper, all on the "control" task queue. Configuration comes from the environment;
+# see deploy/platform/README.md. FLEET_BOOT_FILE may name a file to require first (for example
+# a Rails config/environment.rb, which provides Fleet::Registry::ActiveRecordStore so that
+# DATABASE_URL selects the Postgres registry instead of the in-memory one).
+
+$LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
+
+boot_file = ENV.fetch("FLEET_BOOT_FILE", nil)
+require boot_file if boot_file
+
+require "fleet/control"
+
+exit Fleet::Control::Worker.boot

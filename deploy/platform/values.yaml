@@ -1,0 +1,85 @@
+# Fleet platform values: the per-cluster facts. The control worker and the gateway read this
+# file at boot (FLEET_PLATFORM_VALUES); see README.md for the environment variables. It is
+# also a values file of the Helm chart deploy/charts/fleet (`helm upgrade --install fleet
+# deploy/charts/fleet -n fleet -f deploy/platform/values.yaml -f <env>.yaml`), which mounts
+# these keys into the pods as that file and takes the sandbox namespace and the service
+# accounts from them. Keep a copy per cluster; the chart's own defaults mirror this file.
+sandbox:
+  runtimeClasses:
+    strong:
+      runtimeClassName: null   # fill from `fleet doctor`; null => `isolation: strong` agents are refused
+      family: null
+      hypervisor: null
+    standard:
+      runtimeClassName: null   # cluster default runc/crun with hardened PodSecurity
+      family: runc
+  scratch:
+    medium: Memory
+    sizeLimit: 512Mi           # default; each pod sizes /tmp from its plan's sandbox.scratch_bytes
+  # Image used by the bundle-fetch init container (needs curl + tar). The main container
+  # runs the image from the agent's plan (sandbox.image), built per CLI set.
+  image: ghcr.io/fleet/sandbox-base:latest
+  # OpenAPPA runtime sidecar (design §9.6); pinned per platform release, by the image index
+  # digest. Upstream publishes the image here, tagged v<version> (charts/appa-runtime/values.yaml
+  # in archestra-ai/openappa); its SLSA provenance names the release commit (790a2de for v0.38.1).
+  appaRuntimeImage: europe-west1-docker.pkg.dev/friendly-path-465518-r6/appa-public/appa-runtime:v0.38.1@sha256:6f41d54852b06a87c786ab4a81be9f63e9b5cd18980225a590f07e36f1eac53d
+  # Per-run ServiceAccount names are <prefix><sanitized run id>.
+  serviceAccountPrefix: fleet-run-
+  # Namespace that holds sandbox pods, their ServiceAccounts, NetworkPolicies, and Secrets.
+  namespace: fleet-sandboxes
+  # host:port or cidr:port entries every sandbox may reach in addition to its own
+  # sandbox.egress (Temporal frontend, Vault). DNS is always allowed.
+  platformEgress: []
+# Service accounts for Fleet's own processes (design §10, "Platform identity"; README.md
+# "AWS identity"). Only the brain calls AWS (Bedrock), so only it normally gets an IRSA
+# role: set its `eks.amazonaws.com/role-arn` annotation. Control and the gateway call no AWS
+# API; leave theirs empty. Sandboxes are not listed and never use these accounts: control
+# creates a per-run service account with no annotations in `sandbox.namespace`, which must
+# differ from `namespace` here (fleet-control refuses to start otherwise).
+serviceAccounts:
+  namespace: fleet
+  brain:
+    name: fleet-brain
+    annotations: {}
+    # annotations:
+    #   eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/fleet-brain
+    #   eks.amazonaws.com/token-expiration: "86400"
+  control:
+    name: fleet-control
+    annotations: {}
+    # With queue triggers (design §7.5), control reads SQS with its own role:
+    # annotations:
+    #   eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/fleet-control
+  gateway:
+    name: fleet-gateway
+    annotations: {}
+control:
+  # local | kubernetes: which sandbox backend `sandbox.start` uses (FLEET_SANDBOX_MODE overrides).
+  sandboxMode: kubernetes
+  # Seconds past a run's max_wallclock before the reaper stops its sandbox and revokes its token.
+  reaperGraceSeconds: 600
+  # Milliseconds a run may stay pending before the reaper checks its workflow in Temporal and,
+  # when that workflow is missing, closed, or another run's, closes the run and frees its quota.
+  reaperPendingGraceMs: 600000
+# Team spend caps (design §13), read by the gateway at boot (FLEET_PLATFORM_VALUES). Each
+# caps what every agent of the team may use together, settled spend plus open reservations,
+# per UTC day (daily_usd) and month (monthly_usd), in decimal USD with at most six decimals.
+# Triggers that would cross a cap get 503 quota_exceeded. critical_bypass (default true)
+# lets critical triggers start anyway, as they do past FLEET_PLATFORM_DAILY_USD. A team
+# with no entry falls back to teams_default; a team with neither is not capped, and an
+# empty entry ({}) exempts a team from the default. A malformed entry stops the gateway.
+# cost_center (and per-agent `agents: {<name>: {cost_center}}`) books the team's spend in
+# chargeback statements; an entry with only those keys keeps the default caps. Spend of a
+# team without one is billed as unmapped.
+teams: {}
+#   payments:
+#     daily_usd: 200
+#     monthly_usd: 4000
+#     cost_center: CC-4100
+#     agents:
+#       fraud-review: { cost_center: CC-4180 }
+#   search:
+#     daily_usd: 50
+#     critical_bypass: false
+# teams_default:
+#   daily_usd: 100

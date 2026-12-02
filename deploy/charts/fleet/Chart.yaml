@@ -1,0 +1,15 @@
+apiVersion: v2
+name: fleet
+description: >-
+  The Fleet agent platform: the Rails control plane (gateway, UI, API, MCP mounts, authority),
+  the brain and control Temporal workers, and the registry migration hook. Temporal itself is
+  deployed separately (deploy/temporal).
+type: application
+version: 0.1.0
+# The platform image tag used when image.digest and image.tag are empty; equals Fleet::VERSION.
+appVersion: "0.1.0"
+kubeVersion: ">=1.29.0-0"
+keywords:
+  - agents
+  - temporal
+  - rails

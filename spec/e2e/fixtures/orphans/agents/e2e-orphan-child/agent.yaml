@@ -1,0 +1,50 @@
+# The reaper's orphan path end to end (design §8.7, §12): the subagent leases a read-only
+# database user from dev Vault, then hangs on its next model call while the spec terminates
+# its parent. Its scripts/psql.rb runs as that user. spec/e2e/orphans_spec.rb copies it,
+# pointing `target` at this stack's source-db.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-orphan-child
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end subagent that leases a database user and then hangs.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    # The read-only user goes to the script, which the sandbox leases at the call (the shell
+    # holds no credentials, ADR-0011).
+    scripts:
+      - path: scripts/psql.rb
+        credentials: [pg-ro]
+    builtins: [finish]
+
+  credentials:
+    - name: pg-ro
+      engine: database
+      role: e2e-psql-ro
+      target: postgres://127.0.0.1:5432/source?sslmode=disable
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 0.50
+    max_turns: 4
+    max_tool_calls: 4
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

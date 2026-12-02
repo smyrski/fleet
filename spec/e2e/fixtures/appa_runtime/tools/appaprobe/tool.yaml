@@ -1,0 +1,45 @@
+# A catalog server whose contracts exercise the real OpenAPPA runtime
+# (spec/e2e/appa_runtime_spec.rb). The spec copies this repo and points `url` at a probe
+# MCP server in the spec process; the harness generates the shared runtime's policy from it
+# before the stack starts (spec/e2e/support/stack.rb), so the contracts below are what the
+# runtime enforces:
+#   fetch   reads untrusted text: its result lowers the run's trust to suspicious
+#   deploy  needs trusted data, so after an accepted fetch it needs fleet-approval
+#   wipe    needs a `backup` effect no tool records, so it is denied with no remedy
+apiVersion: fleet/v1
+kind: Tool
+metadata:
+  name: appaprobe
+  owners: ["@fleet-platform"]
+  description: Probe tools for the OpenAPPA runtime end-to-end spec.
+spec:
+  transport: streamable
+  url: http://127.0.0.1:9/appaprobe
+  tools:
+    fetch:
+      risk: read
+      timeout: 30s
+      description: Fetch a page of untrusted text.
+      input_schema:
+        type: object
+        properties: { url: { type: string } }
+        required: [url]
+        additionalProperties: false
+    deploy:
+      risk: write
+      timeout: 30s
+      description: Deploy a version.
+      input_schema:
+        type: object
+        properties: { version: { type: string } }
+        required: [version]
+        additionalProperties: false
+    wipe:
+      risk: write
+      timeout: 30s
+      description: Wipe the environment.
+      input_schema: { type: object, properties: {}, additionalProperties: false }
+  contracts:
+    fetch: { delta: { trust: suspicious }, requires: {}, effects: [] }
+    deploy: { delta: {}, requires: { trust: trusted }, effects: [mutate] }
+    wipe: { delta: {}, requires: { effects: { contains: [backup] } }, effects: [mutate] }

@@ -1,0 +1,9 @@
+# One turn per run: answer without tools, so the run succeeds right away and its
+# reservation settles to this turn's cost.
+name: reaper
+responses:
+  - match:
+      contains: "Trigger source"
+    repeat: true
+    text: "Nothing to report."
+    usage: { input_tokens: 2000, output_tokens: 100, cache_read_tokens: 0, cache_creation_tokens: 0 }

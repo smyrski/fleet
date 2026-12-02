@@ -1,0 +1,461 @@
+# Fleet platform chart (design §18, deploy/charts/fleet/README.md).
+#
+# Two kinds of values live here:
+#
+# 1. Platform facts: the top-level keys `sandbox`, `serviceAccounts`, `control`, `teams` and
+#    `teams_default`. These are exactly the keys of deploy/platform/values.yaml, which stays
+#    their source of truth: install with `-f deploy/platform/values.yaml` (or a per-cluster
+#    copy of it). The chart renders them into the file the gateway and the control worker read
+#    (FLEET_PLATFORM_VALUES) and also takes the sandbox namespace and the service accounts
+#    (names and IRSA annotations) from them. The defaults below are a copy of that file
+#    (a spec fails when they drift apart).
+# 2. Chart settings: everything else (image, components, env, secrets, temporal, ...).
+#
+# Secrets are never values: `secrets` names keys of existing Kubernetes Secrets.
+
+# --- Platform facts (copy of deploy/platform/values.yaml; see its comments) -----------------
+sandbox:
+  runtimeClasses:
+    strong:
+      runtimeClassName: null
+      family: null
+      hypervisor: null
+    standard:
+      runtimeClassName: null
+      family: runc
+  scratch:
+    medium: Memory
+    sizeLimit: 512Mi
+  image: ghcr.io/fleet/sandbox-base:latest
+  appaRuntimeImage: europe-west1-docker.pkg.dev/friendly-path-465518-r6/appa-public/appa-runtime:v0.38.1@sha256:6f41d54852b06a87c786ab4a81be9f63e9b5cd18980225a590f07e36f1eac53d
+  serviceAccountPrefix: fleet-run-
+  namespace: fleet-sandboxes
+  platformEgress: []
+serviceAccounts:
+  namespace: fleet
+  brain:
+    name: fleet-brain
+    annotations: {}
+  control:
+    name: fleet-control
+    annotations: {}
+  gateway:
+    name: fleet-gateway
+    annotations: {}
+control:
+  sandboxMode: kubernetes
+  reaperGraceSeconds: 600
+  reaperPendingGraceMs: 600000
+teams: {}
+
+# --- Chart settings ------------------------------------------------------------------------
+nameOverride: ""
+fullnameOverride: ""
+
+# One platform image for every role; the role is selected by each component's `args`
+# (`command` stays empty so the image's ENTRYPOINT, if any, still runs).
+image:
+  repository: ghcr.io/fleet/platform
+  # Pin production installs by digest (sha256:...); it wins over the tag. With both empty the
+  # tag is the chart's appVersion.
+  digest: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# The Rails root inside the image. Workers boot Rails from <appRoot>/config/environment.rb
+# (FLEET_BOOT_FILE) so that DATABASE_URL selects the Postgres registry.
+appRoot: /app
+railsEnv: production
+
+# Temporal frontend (deploy/temporal). One Temporal namespace per environment (design §8.1).
+temporal:
+  address: temporal-frontend.temporal:7233
+  namespace: default
+  # mTLS client certificate (deploy/temporal/certs.yaml issues `fleet-worker-client`). When
+  # enabled the Secret is mounted read-only at /etc/fleet/temporal-tls in web, brain and
+  # control, and TEMPORAL_TLS_CERT, TEMPORAL_TLS_KEY, TEMPORAL_TLS_CA (file paths) and
+  # TEMPORAL_TLS_SERVER_NAME are set. See the chart README: the workers do not read these yet.
+  tls:
+    enabled: false
+    secretName: fleet-worker-client
+    certKey: tls.crt
+    keyKey: tls.key
+    caKey: ca.crt
+    serverName: ""
+
+# OpenTelemetry collector (OTLP/HTTP, design §17): sets OTEL_EXPORTER_OTLP_ENDPOINT on every
+# component. Empty leaves tracing off. Sandboxes inherit it from control, so give the
+# collector a sandbox.platformEgress entry.
+otel:
+  endpoint: ""
+
+# The gateway URL control hands to sandboxes and database pollers (FLEET_GATEWAY_URL). Empty:
+# the web Service's in-cluster URL. Sandboxes need a sandbox.platformEgress entry for it.
+gatewayUrl: ""
+
+# Hardened pod and container security (design §9.1 applies the same to sandboxes). The image
+# must run as a numeric non-root user; runAsUser matches the platform images' uid 1000.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  capabilities:
+    drop: ["ALL"]
+  seccompProfile:
+    type: RuntimeDefault
+
+# The only writable path: an emptyDir at /tmp in every container, sized per component
+# (components.<name>.tmpSizeLimit, migrations.tmpSizeLimit). Memory-backed emptyDirs count
+# against the container's memory limit.
+tmp:
+  medium: Memory
+
+# Spread each component's replicas over zones and nodes (ScheduleAnyway). A component's own
+# topologySpreadConstraints replace these.
+topologySpread:
+  enabled: true
+  maxSkew: 1
+  topologyKeys:
+    - topology.kubernetes.io/zone
+    - kubernetes.io/hostname
+
+# Non-secret environment, as {NAME: string}. `shared` goes to web, brain and control; a
+# component's own map wins over it. null leaves a variable unset (the process default in
+# deploy/platform/README.md applies). Variables the chart sets itself (RAILS_ENV,
+# FLEET_BOOT_FILE, FLEET_PLATFORM_VALUES, TEMPORAL_*, OTEL_EXPORTER_OTLP_ENDPOINT, PORT,
+# FLEET_GATEWAY_URL, KUBECACHEDIR) may be overridden here. Secret variables are refused here
+# (rendering fails); set them through `secrets.env`.
+env:
+  shared:
+    LOG_LEVEL: info
+    RAILS_LOG_LEVEL: info
+    FLEET_OTEL: null
+    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: null
+  # Rails control plane: gateway, UI, API, MCP mounts, Slack, authority, GitHub broker.
+  web:
+    RAILS_MAX_THREADS: null
+    WEB_CONCURRENCY: null
+    FLEET_PLATFORM_DAILY_USD: null
+    FLEET_MAX_PARALLEL: null
+    FLEET_TRIGGER_DEDUPE_HOURS: null
+    FLEET_RATE_LIMIT_PER_MINUTE: null
+    FLEET_TASK_QUEUE: null
+    FLEET_BUNDLE_ROOT: null
+    SLACK_API_URL: null
+    SLACK_APP_ID: null
+    FLEET_UI_AUTH: null
+    FLEET_UI_PLATFORM_GROUP: null
+    LOKI_URL: null
+    LOKI_TENANT: null
+    LOKI_MAX_BYTES: null
+    NOTION_DATABASES: null
+    NOTION_TEMPLATES_DIR: null
+    NOTION_API_URL: null
+    PAGERDUTY_API_URL: null
+    PAGERDUTY_MAX_BYTES: null
+    # JSON {cluster => {server, ca_file | ca_data}}: the clusters /mcp/kubernetes reaches.
+    FLEET_K8S_CLUSTERS: null
+    FLEET_K8S_MAX_BYTES: null
+    # Comma-separated regions /mcp/aws calls; FLEET_AWS_ENDPOINTS is JSON {service => URL}.
+    FLEET_AWS_REGIONS: null
+    FLEET_AWS_ENDPOINTS: null
+    FLEET_AWS_MAX_BYTES: null
+    PROMETHEUS_URL: null
+    PROMETHEUS_TENANT: null
+    PROMETHEUS_MAX_BYTES: null
+    # Comma-separated database hosts (host or host:port, *. for subdomains) /mcp/postgres may reach.
+    FLEET_PG_HOSTS: null
+    FLEET_PG_MAX_BYTES: null
+    FLEET_PG_CONNECT_TIMEOUT_SECONDS: null
+    FLEET_PG_STATEMENT_TIMEOUT_MS: null
+    FLEET_PG_LOCK_TIMEOUT_MS: null
+    FLEET_PG_IDLE_TIMEOUT_MS: null
+    VAULT_ADDR: null
+    FLEET_GITHUB_APP_ID: null
+    FLEET_GITHUB_APP_KEY: null
+    FLEET_GITHUB_API_URL: null
+    FLEET_GITHUB_HOST: null
+    FLEET_GITHUB_TOKEN_RECORDS: null
+    # The /mcp/github answer cap (the mount itself is enabled by the GitHub App above).
+    FLEET_GITHUB_MAX_BYTES: null
+    # Where the mounts read a run's tool token (ADR-0011); same value as control's.
+    FLEET_TOOL_TOKEN_RECORDS: null
+  brain:
+    # The model registry snapshot is written at boot; the root filesystem is read-only.
+    FLEET_MODEL_REGISTRY_PATH: /tmp/models.json
+    FLEET_MODEL_CONFIG: null
+    FLEET_BRAIN_TASK_QUEUE: null
+    FLEET_BUNDLE_ROOT: null
+    AWS_REGION: null
+    AWS_DEFAULT_REGION: null
+    AWS_ROLE_SESSION_NAME: null
+    AWS_ENDPOINT_URL_STS: null
+    BEDROCK_API_BASE: null
+    ANTHROPIC_API_BASE: null
+    OPENAI_API_BASE: null
+    FLEET_TRITON_BASE_URL: null
+  # Control worker: sandboxes, Vault run tokens, reaper, pollers, queue consumers, SIEM and
+  # chargeback exporters.
+  control:
+    FLEET_SANDBOX_MODE: null
+    FLEET_SANDBOX_READY_TIMEOUT: null
+    FLEET_SANDBOX_ENV_PASSTHROUGH: null
+    FLEET_SANDBOX_ROOT: null
+    FLEET_SANDBOX_BIN: null
+    APPA_RUNTIME_URL: null
+    KUBE_CONTEXT: null
+    KUBE_NAMESPACE: null
+    KUBECTL: null
+    VAULT_ADDR: null
+    FLEET_CREDENTIAL_BROKER_URL: null
+    FLEET_APPA_AUTHORITY_URL: null
+    FLEET_GITHUB_APP_ID: null
+    FLEET_GITHUB_API_URL: null
+    FLEET_GITHUB_TOKEN_RECORDS: null
+    # Tool tokens (ADR-0011) and where sandboxes reach the platform tool service mounts.
+    FLEET_TOOL_TOKEN_RECORDS: null
+    FLEET_PLATFORM_MCP_URL: null
+    SLACK_API_URL: null
+    FLEET_REAPER_GRACE_SECONDS: null
+    FLEET_REAPER_PENDING_GRACE_MS: null
+    FLEET_TRIGGER_DEDUPE_HOURS: null
+    FLEET_QUEUE_SYNC_SECONDS: null
+    FLEET_ROLLOUT_SWEEP_SECONDS: null
+    AWS_REGION: null
+    AWS_DEFAULT_REGION: null
+    AWS_ROLE_SESSION_NAME: null
+    AWS_ENDPOINT_URL_STS: null
+    # SIEM export (design §16, §17); FLEET_SIEM_TOKEN is a secret.
+    FLEET_SIEM_URL: null
+    FLEET_SIEM_CATEGORIES: null
+    FLEET_SIEM_KINDS: null
+    FLEET_SIEM_REDACT: null
+    FLEET_SIEM_HASH: null
+    FLEET_SIEM_START: null
+    FLEET_SIEM_NAME: null
+    FLEET_SIEM_INTERVAL_MS: null
+    FLEET_SIEM_BATCH: null
+    FLEET_SIEM_GAP_GRACE_MS: null
+    # Chargeback push (design §13); FLEET_CHARGEBACK_TOKEN is a secret.
+    FLEET_CHARGEBACK_URL: null
+    FLEET_CHARGEBACK_FORMAT: null
+    FLEET_CHARGEBACK_NAME: null
+    FLEET_CHARGEBACK_INTERVAL_MS: null
+    FLEET_CHARGEBACK_BATCH: null
+
+# Secret environment, by reference only: each entry is one variable read from a key of an
+# existing Secret (none is created by this chart). `secretName` defaults to existingSecret,
+# `key` to the variable's name. `optional: true` leaves the variable unset when the key (or
+# the Secret) is missing, which turns the feature off; DATABASE_URL and SECRET_KEY_BASE are
+# required. `components` lists who receives it (web, brain, control, migrations); an empty
+# list drops it. More entries (static AWS keys, say) may be added in the same shape.
+secrets:
+  existingSecret: fleet-platform
+  env:
+    DATABASE_URL:
+      components: [web, brain, control, migrations]
+      optional: false
+    # Every role boots Rails in production, which refuses to start without it.
+    SECRET_KEY_BASE:
+      components: [web, brain, control, migrations]
+      optional: false
+    # Control's Vault token (run tokens, policies, pollers) and the GitHub broker's.
+    VAULT_TOKEN:
+      components: [web, control]
+    ANTHROPIC_API_KEY:
+      components: [brain]
+    OPENAI_API_KEY:
+      components: [brain]
+    SLACK_BOT_TOKEN:
+      components: [web, control]
+    SLACK_SIGNING_SECRET:
+      components: [web]
+    # JSON {source => secret}: api, alertmanager, github, database, queue, appa, ...
+    FLEET_WEBHOOK_SECRETS:
+      components: [web]
+    # Must equal the `database`, `queue` and `appa` entries of FLEET_WEBHOOK_SECRETS.
+    FLEET_DATABASE_TRIGGER_SECRET:
+      components: [control]
+    FLEET_QUEUE_TRIGGER_SECRET:
+      components: [control]
+    FLEET_APPA_AUTHORITY_SECRET:
+      components: [control]
+    FLEET_UI_PASSWORD:
+      components: [web]
+    FLEET_UI_PROXY_SECRET:
+      components: [web]
+    FLEET_SIEM_TOKEN:
+      components: [control]
+    FLEET_CHARGEBACK_TOKEN:
+      components: [control]
+
+# Each role runs the one platform image (ENTRYPOINT `tini --`); `args` replaces only its CMD.
+# Probes: every role serves GET /healthz. Web on its HTTP port; the workers on
+# `healthPort` (FLEET_HEALTH_PORT, 8081), opened only once Temporal and the registry are
+# connected, so one endpoint serves as startup, readiness and liveness probe.
+components:
+  # Rails control plane: gateway, UI, API, /mcp mounts, Slack, authority, GitHub broker.
+  web:
+    replicas: 2
+    command: []
+    args: ["bin/rails", "server", "-b", "0.0.0.0", "-p", "3000"]
+    # Must match the -p argument above; also exported as PORT.
+    port: 3000
+    tmpSizeLimit: 256Mi
+    resources:
+      requests: {cpu: 250m, memory: 512Mi}
+      limits: {memory: 1Gi}
+    startupProbe:
+      httpGet: {path: /healthz, port: http}
+      periodSeconds: 5
+      failureThreshold: 36
+    livenessProbe:
+      httpGet: {path: /healthz, port: http}
+      periodSeconds: 10
+      timeoutSeconds: 3
+      failureThreshold: 3
+    readinessProbe:
+      httpGet: {path: /healthz, port: http}
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 3
+    terminationGracePeriodSeconds: 30
+    pdb: {enabled: true, maxUnavailable: 1}
+    service:
+      type: ClusterIP
+      port: 80
+      annotations: {}
+    ingress:
+      enabled: false
+      className: ""
+      annotations: {}
+      hosts: []
+      #  - host: fleet.example.com
+      #    paths: [{path: /, pathType: Prefix}]
+      tls: []
+    podAnnotations: {}
+    podLabels: {}
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+    topologySpreadConstraints: []
+    extraEnv: []
+    extraVolumes: []
+    extraVolumeMounts: []
+  # Brain worker (task queue `brain`).
+  brain:
+    replicas: 2
+    command: []
+    args: ["bin/fleet-brain"]
+    # Exported as FLEET_HEALTH_PORT and declared as the container port `health`.
+    healthPort: 8081
+    tmpSizeLimit: 256Mi
+    resources:
+      requests: {cpu: 250m, memory: 512Mi}
+      limits: {memory: 1Gi}
+    startupProbe:
+      httpGet: {path: /healthz, port: health}
+      periodSeconds: 5
+      failureThreshold: 60
+    livenessProbe:
+      httpGet: {path: /healthz, port: health}
+      periodSeconds: 15
+      timeoutSeconds: 3
+      failureThreshold: 4
+    readinessProbe:
+      httpGet: {path: /healthz, port: health}
+      periodSeconds: 10
+      timeoutSeconds: 3
+      failureThreshold: 3
+    # Lets in-flight activities finish when a pod is replaced.
+    terminationGracePeriodSeconds: 60
+    pdb: {enabled: true, maxUnavailable: 1}
+    podAnnotations: {}
+    podLabels: {}
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+    topologySpreadConstraints: []
+    extraEnv: []
+    extraVolumes: []
+    extraVolumeMounts: []
+  # Control worker (task queue `control`): the only component with Kubernetes API access.
+  control:
+    replicas: 2
+    command: []
+    args: ["bin/fleet-control"]
+    healthPort: 8081
+    # kubectl's discovery cache lives here; raise it (and the memory limit) for
+    # control.sandboxMode local, where sandboxes run as child processes under /tmp.
+    tmpSizeLimit: 512Mi
+    resources:
+      requests: {cpu: 100m, memory: 384Mi}
+      limits: {memory: 1Gi}
+    startupProbe:
+      httpGet: {path: /healthz, port: health}
+      periodSeconds: 5
+      failureThreshold: 60
+    livenessProbe:
+      httpGet: {path: /healthz, port: health}
+      periodSeconds: 15
+      timeoutSeconds: 3
+      failureThreshold: 4
+    readinessProbe:
+      httpGet: {path: /healthz, port: health}
+      periodSeconds: 10
+      timeoutSeconds: 3
+      failureThreshold: 3
+    terminationGracePeriodSeconds: 60
+    pdb: {enabled: true, maxUnavailable: 1}
+    podAnnotations: {}
+    podLabels: {}
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+    topologySpreadConstraints: []
+    extraEnv: []
+    extraVolumes: []
+    extraVolumeMounts: []
+
+# Registry migrations: a pre-install/pre-upgrade hook Job with the same image. It runs before
+# the release's ConfigMaps and ServiceAccounts exist, so it gets its environment inline and a
+# hook ServiceAccount of its own (no API token mounted).
+migrations:
+  enabled: true
+  command: []
+  args: ["bin/rails", "db:migrate"]
+  env: {}
+  tmpSizeLimit: 256Mi
+  backoffLimit: 1
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 86400
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 768Mi}
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+
+# Kubernetes access for the control worker, in sandbox.namespace (design §8, §9.1).
+rbac:
+  create: true
+
+# The sandbox namespace itself (sandbox.namespace). Kept on uninstall: deleting it would
+# delete running sandboxes.
+sandboxNamespace:
+  create: true
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+  # Deny all ingress and egress to every pod in the namespace that no other policy selects.
+  # Each run's own NetworkPolicy (created by control) then allows exactly DNS, its
+  # sandbox.egress and sandbox.platformEgress.
+  defaultDenyNetworkPolicy: true

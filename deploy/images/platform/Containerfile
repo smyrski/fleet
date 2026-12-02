@@ -1,0 +1,152 @@
+# Fleet platform image, ghcr.io/fleet/platform (design §18, deploy/platform/README.md
+# "Platform image"). One image for every platform process; the command picks the role:
+#
+#   bin/rails server -b 0.0.0.0 -p 3000   control plane: gateway, API, web UI, /mcp mounts (default)
+#   bin/fleet-brain                       brain worker (task queue "brain")
+#   bin/fleet-control                     control worker (task queue "control")
+#   bin/rails db:migrate                  migration job, run before a rollout
+#
+# Health: the server answers GET /healthz on its HTTP port; each worker answers GET /healthz
+# on FLEET_HEALTH_PORT (8081) once it is connected and about to poll.
+#
+# Runs as uid 1000 with a read-only root filesystem. The only writable path is /tmp, which
+# must be a tmpfs (or emptyDir) at run time: Rails' tmp/ is a symlink to it, logs go to
+# stdout, no pid file is written, and local sandboxes live under /tmp/fleet-sandboxes. No
+# secret is baked in: SECRET_KEY_BASE, DATABASE_URL, provider keys and Vault tokens come
+# from the environment.
+#
+#   bundle exec rake image:build            # podman, tags ghcr.io/fleet/platform:<commit>
+#   podman run --rm --read-only --tmpfs /tmp:rw,size=256m -p 3000:3000 \
+#     -e DATABASE_URL=... -e SECRET_KEY_BASE=... ghcr.io/fleet/platform:<tag>
+#
+# The build context is the repository root; .containerignore keeps specs, coverage, tmp/,
+# docs and Sorbet RBIs out of it.
+
+# ruby:3.4.12-slim-bookworm (the version in .ruby-version), image index of 2026-10-28.
+ARG RUBY_IMAGE=docker.io/library/ruby:3.4.12-slim-bookworm@sha256:a0636a941ef86063f17b343f6c96f271f8eeedd76febf035bb6d57bc5024682b
+
+# ---- tools: CLIs the roles shell out to, each verified against a pinned sha256.
+FROM ${RUBY_IMAGE} AS tools
+
+# kubectl for fleet-control's kubernetes sandbox mode (KUBECTL, default `kubectl`).
+# v1.37.2, released 2026-10-28; checksums from dl.k8s.io/release/v1.37.2/bin/linux/<arch>/kubectl.sha256.
+ARG KUBECTL_VERSION=v1.37.2
+ARG KUBECTL_SHA256_AMD64=c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4
+ARG KUBECTL_SHA256_ARM64=fcc16f63186659d9722014b7e02d5fdd2d4e669cb8c0ab66365d7d3b8ba03509
+ARG TARGETARCH
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates curl; \
+    arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "${arch}" in \
+      amd64) sha="${KUBECTL_SHA256_AMD64}" ;; \
+      arm64) sha="${KUBECTL_SHA256_ARM64}" ;; \
+      *) echo "unsupported architecture ${arch}" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /out; \
+    curl -fsSL --retry 3 -o /out/kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${arch}/kubectl"; \
+    echo "${sha}  /out/kubectl" | sha256sum -c -; \
+    chmod 0755 /out/kubectl
+
+# ---- build: production gems (native extensions compiled here) and precompiled assets.
+FROM ${RUBY_IMAGE} AS build
+
+ENV BUNDLE_WITHOUT="development:test" \
+    BUNDLE_FROZEN=true \
+    BUNDLE_JOBS=4 \
+    RAILS_ENV=production
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends build-essential libpq-dev libyaml-dev; \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY Gemfile Gemfile.lock .ruby-version ./
+# temporalio's precompiled gem carries its native bridge for every Ruby ABI it supports
+# (60 MB each); keep only the one for this Ruby, and drop its debug symbols.
+RUN set -eux; \
+    bundle install; \
+    rm -rf /usr/local/bundle/cache; \
+    find /usr/local/bundle -name '*.o' -delete; \
+    for bridge in /usr/local/bundle/gems/temporalio-*/lib/temporalio/internal/bridge; do \
+      find "${bridge}" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*.[0-9]*' ! -name "${RUBY_VERSION%.*}" -exec rm -rf {} +; \
+      strip --strip-unneeded "${bridge}/${RUBY_VERSION%.*}/temporalio_bridge.so"; \
+    done
+
+COPY Rakefile config.ru ./
+COPY app ./app
+COPY bin ./bin
+COPY config ./config
+COPY db ./db
+COPY lib ./lib
+COPY public ./public
+COPY policies ./policies
+COPY templates ./templates
+COPY sdk ./sdk
+COPY deploy/platform/values.yaml ./deploy/platform/values.yaml
+
+# Propshaft digests app/assets into public/assets; the dummy key only satisfies boot.
+# Then make the tree read-only here, so the runtime stage's COPY carries the modes without
+# a second copy of every file: tmp/ points at the /tmp mount (Rails' cache and anything
+# else that writes there lands on the tmpfs), and nothing under /app or the bundle is
+# writable.
+RUN set -eux; \
+    SECRET_KEY_BASE_DUMMY=1 bin/rails assets:precompile; \
+    rm -rf tmp log storage; \
+    ln -s /tmp /app/tmp; \
+    chmod -R a-w /app /usr/local/bundle; \
+    chmod 0555 /app/bin/*
+
+# ---- runtime
+FROM ${RUBY_IMAGE}
+
+ENV LANG=C.UTF-8 \
+    RAILS_ENV=production \
+    BUNDLE_WITHOUT="development:test" \
+    BUNDLE_FROZEN=true \
+    HOME=/tmp \
+    TMPDIR=/tmp \
+    XDG_CACHE_HOME=/tmp/.cache \
+    FLEET_BOOT_FILE=/app/config/environment.rb \
+    FLEET_HEALTH_PORT=8081 \
+    FLEET_SANDBOX_ROOT=/tmp/fleet-sandboxes \
+    FLEET_MODEL_REGISTRY_PATH=/tmp/fleet/models.json
+
+# Runtime libraries only: libpq for pg, libyaml for psych, tini as PID 1, procps for `ps`
+# (local sandbox mode checks a sandbox's parent with it).
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates libpq5 libyaml-0-2 procps tini; \
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/*
+
+# Non-root user; root owns everything it runs.
+RUN set -eux; \
+    groupadd --gid 1000 fleet; \
+    useradd --uid 1000 --gid fleet --home-dir /tmp --no-create-home --shell /usr/sbin/nologin fleet
+
+COPY --from=tools /out/kubectl /usr/local/bin/kubectl
+COPY --from=build /usr/local/bundle /usr/local/bundle
+COPY --from=build /app /app
+
+WORKDIR /app
+USER 1000:1000
+EXPOSE 3000 8081
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["bin/rails", "server", "-b", "0.0.0.0", "-p", "3000"]
+
+# Last, so a new commit or build time does not invalidate the layers above.
+ARG VERSION=dev
+ARG REVISION=unknown
+ARG CREATED=unknown
+LABEL org.opencontainers.image.title="fleet-platform" \
+      org.opencontainers.image.description="Fleet agent platform: Rails control plane, brain and control workers (one image, the command selects the role)" \
+      org.opencontainers.image.source="https://github.com/fleet/fleet" \
+      org.opencontainers.image.documentation="https://github.com/fleet/fleet/blob/main/deploy/platform/README.md#platform-image" \
+      org.opencontainers.image.vendor="fleet" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}" \
+      org.opencontainers.image.created="${CREATED}" \
+      org.opencontainers.image.base.name="docker.io/library/ruby:3.4.12-slim-bookworm" \
+      org.opencontainers.image.base.digest="sha256:a0636a941ef86063f17b343f6c96f271f8eeedd76febf035bb6d57bc5024682b"

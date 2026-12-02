@@ -1,0 +1,11 @@
+# One turn per run: answer without tools, so the run succeeds and its reservation settles
+# to this turn's cost. Every run waits on the `quota-open` gate until the spec opens it,
+# which keeps runs open (their max_usd reserved) while the spec probes admission.
+name: quotas
+responses:
+  - match:
+      contains: "Trigger source"
+    hold: quota-open
+    repeat: true
+    text: "Nothing to report."
+    usage: { input_tokens: 2000, output_tokens: 100, cache_read_tokens: 0, cache_creation_tokens: 0 }

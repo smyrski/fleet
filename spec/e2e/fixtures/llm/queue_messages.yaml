@@ -1,0 +1,7 @@
+# Every run started by a queue message answers once, without tools.
+name: queue-messages
+responses:
+  - match:
+      contains: "Trigger source: queue"
+    text: "Acknowledged the queued order."
+    repeat: true

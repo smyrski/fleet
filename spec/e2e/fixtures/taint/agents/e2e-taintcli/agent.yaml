@@ -1,0 +1,59 @@
+# The Phase 3 exit scenario's taint half (design §16, §19) in the shell: a shell read lowers
+# the run's trust (the shell's contract is suspicious), and a shell command the YAML policy
+# holds for approval is a write that needs trusted data, so after the read its approval names
+# it as the untrusted input the run acted on. The shell runs text tools and holds no
+# credentials (ADR-0011): `echo` stands in for the read and `printf` for the write.
+# spec/e2e/taint_escalation_spec.rb copies this repo with a fresh agent name.
+#
+# The full exit scenario through the kubernetes tool service (an approval-gated
+# kubernetes__rollout_undo run once with the gated write credential) is
+# spec/e2e/kubernetes_tools_spec.rb.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-taintcli
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent for an approval-gated shell write after a shell read.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    cli:
+      commands: [echo, printf]
+      policy:
+        allow: ['^echo ']
+        require_approval: ['^printf ']
+    builtins: [finish]
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 6
+    max_tool_calls: 6
+    max_wallclock: 10m
+
+  approvals:
+    approvers: ["U_APPROVER"]
+    timeout: 10m
+    on_timeout: deny
+
+  output:
+    slack:
+      channel: "#e2e-taint"
+
+  policy:
+    enforcement: observe

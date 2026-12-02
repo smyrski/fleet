@@ -1,0 +1,304 @@
+apiVersion: fleet/v1
+kind: Tool
+metadata:
+  name: kubernetes
+  owners: ["@platform-sre"]
+  description: >-
+    Kubernetes cluster state and a small set of approved changes, through the platform
+    kubernetes server (lib/fleet/mcp/kubernetes, ADR-0011 §2). It calls the API server
+    directly with the run's leased service account token; there is no kubectl and no pod
+    logs tool (application logs come from Loki).
+spec:
+  # Served by the platform over streamable HTTP at <PLATFORM_MCP_BASE_URL>/kubernetes. The
+  # API server and CA are the platform's cluster config (FLEET_K8S_CLUSTERS), chosen by the
+  # bound credential's `cluster`.
+  credentials:
+    - engine: kubernetes
+      inject: KUBE_TOKEN
+  tools:
+    get:
+      risk: read
+      timeout: 60s
+      max_output: 256KB
+      description: >-
+        Get Kubernetes objects. With `name`, one object (trimmed YAML: managedFields,
+        last-applied and other noise removed). Without it, a compact table of the kind in a
+        namespace, narrowed by `label_selector` / `field_selector`. `kind` takes a plural, a
+        singular, a short name or a Kind (pods, deploy, Deployment, sts, cm, ...); for a kind
+        the server does not know, give its plural and `api_version` (e.g. servicemonitors,
+        monitoring.coreos.com/v1). Secret values are never returned, only their keys and sizes.
+      input_schema:
+        type: object
+        required: [kind]
+        additionalProperties: false
+        properties:
+          kind: { type: string, description: "Resource kind, e.g. pods, deployments, nodes, Deployment." }
+          name: { type: string, description: "Object name; omit to list." }
+          namespace: { type: string, description: "Namespace (default: the credential's)." }
+          api_version: { type: string, description: "group/version for a kind the server does not know." }
+          label_selector: { type: string, description: "e.g. app=checkout" }
+          field_selector: { type: string, description: "e.g. status.phase=Running" }
+          all_namespaces: { type: boolean, description: "List across namespaces (refused when namespaces are pinned)." }
+          limit: { type: integer, minimum: 1, maximum: 500, description: "Maximum rows (default 100)." }
+    describe:
+      risk: read
+      timeout: 60s
+      max_output: 256KB
+      description: >-
+        Describe one object like kubectl describe: the trimmed object, its owner chain
+        (pod -> ReplicaSet -> Deployment), its recent events, and for a Deployment,
+        StatefulSet or DaemonSet its ReplicaSets or revisions and a summary of its pods.
+      input_schema:
+        type: object
+        required: [kind, name]
+        additionalProperties: false
+        properties:
+          kind: { type: string }
+          name: { type: string }
+          namespace: { type: string }
+          api_version: { type: string }
+    events:
+      risk: read
+      timeout: 60s
+      max_output: 128KB
+      description: >-
+        Events in a namespace, or for one object (`kind` and `name`), newest last. Warnings
+        only unless `all` is true. `since` is a duration (default 1h).
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          namespace: { type: string }
+          kind: { type: string, description: "Kind of the object the events are about, e.g. Pod." }
+          name: { type: string, description: "Name of the object the events are about." }
+          since: { type: string, description: "Only events newer than this, e.g. 30m, 2h, 1d (default 1h)." }
+          all: { type: boolean, description: "Include Normal events (default: warnings only)." }
+          limit: { type: integer, minimum: 1, maximum: 500, description: "Maximum events (default 100)." }
+    pod_status:
+      risk: read
+      timeout: 60s
+      max_output: 128KB
+      description: >-
+        Pod health: phase, readiness, restarts, each container's state and waiting reason,
+        and its last termination reason and exit code (e.g. OOMKilled, 137). One pod by
+        `name`, or the pods matching `label_selector`.
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          namespace: { type: string }
+          name: { type: string }
+          label_selector: { type: string }
+          limit: { type: integer, minimum: 1, maximum: 200, description: "Maximum pods (default 50)." }
+    rollout_status:
+      risk: read
+      timeout: 60s
+      description: >-
+        Rollout of a Deployment, StatefulSet or DaemonSet: whether it finished, replica
+        counts, conditions, the current revision and the revisions on record (images,
+        change-cause) that rollout_undo can return to.
+      input_schema:
+        type: object
+        required: [name]
+        additionalProperties: false
+        properties:
+          kind: { type: string, enum: [deployment, statefulset, daemonset], description: "Default deployment." }
+          name: { type: string }
+          namespace: { type: string }
+    node_status:
+      risk: read
+      timeout: 60s
+      max_output: 128KB
+      description: >-
+        Nodes: readiness, pressure conditions, taints, schedulability, and allocatable
+        CPU/memory against what the pods on the node request. One node by `name`, or a
+        table of all nodes.
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          name: { type: string }
+          label_selector: { type: string }
+    top:
+      risk: read
+      timeout: 30s
+      description: >-
+        Current CPU (millicores) and memory (MiB) of pods or nodes from metrics-server
+        (metrics.k8s.io). Says so plainly when metrics-server is not installed.
+      input_schema:
+        type: object
+        required: [target]
+        additionalProperties: false
+        properties:
+          target: { type: string, enum: [pods, nodes] }
+          namespace: { type: string }
+          name: { type: string }
+          label_selector: { type: string }
+    scale:
+      risk: write
+      idempotent: true
+      timeout: 60s
+      description: >-
+        Set a Deployment's, StatefulSet's or ReplicaSet's replicas to an absolute number.
+        Needs approval.
+      input_schema:
+        type: object
+        required: [name, replicas]
+        additionalProperties: false
+        properties:
+          kind: { type: string, enum: [deployment, statefulset, replicaset], description: "Default deployment." }
+          name: { type: string }
+          namespace: { type: string }
+          replicas: { type: integer, minimum: 0, maximum: 1000 }
+    rollout_restart:
+      risk: write
+      idempotent: true
+      timeout: 60s
+      description: >-
+        Rolling restart of a Deployment, StatefulSet or DaemonSet (sets the pod template's
+        restartedAt annotation, as kubectl rollout restart does). Needs approval.
+      input_schema:
+        type: object
+        required: [name]
+        additionalProperties: false
+        properties:
+          kind: { type: string, enum: [deployment, statefulset, daemonset], description: "Default deployment." }
+          name: { type: string }
+          namespace: { type: string }
+    rollout_undo:
+      risk: write
+      idempotent: true
+      timeout: 60s
+      description: >-
+        Roll a Deployment, StatefulSet or DaemonSet back to `to_revision`, or to the
+        previous revision when it is omitted (as kubectl rollout undo does). Check the
+        revisions with rollout_status first. Needs approval.
+      input_schema:
+        type: object
+        required: [name]
+        additionalProperties: false
+        properties:
+          kind: { type: string, enum: [deployment, statefulset, daemonset], description: "Default deployment." }
+          name: { type: string }
+          namespace: { type: string }
+          to_revision: { type: integer, minimum: 1, description: "Revision to return to (default: the previous one)." }
+    cordon:
+      risk: write
+      idempotent: true
+      timeout: 30s
+      description: Mark a node unschedulable. Needs approval.
+      input_schema:
+        type: object
+        required: [name]
+        additionalProperties: false
+        properties:
+          name: { type: string, description: Node name. }
+    uncordon:
+      risk: write
+      idempotent: true
+      timeout: 30s
+      description: Mark a node schedulable again. Needs approval.
+      input_schema:
+        type: object
+        required: [name]
+        additionalProperties: false
+        properties:
+          name: { type: string, description: Node name. }
+    delete_pod:
+      risk: destructive
+      idempotent: true
+      timeout: 60s
+      description: >-
+        Delete one stuck pod so its controller replaces it. Pass the pod's `uid` (from
+        pod_status) so a replacement with the same name is never deleted. Always needs approval.
+      input_schema:
+        type: object
+        required: [name]
+        additionalProperties: false
+        properties:
+          name: { type: string }
+          namespace: { type: string }
+          uid: { type: string, description: "The pod's uid; the delete is refused if the pod was replaced." }
+          grace_period_seconds: { type: integer, minimum: 0, maximum: 3600 }
+    drain:
+      risk: destructive
+      idempotent: true
+      timeout: 11m
+      description: >-
+        Cordon a node and evict its pods through the Eviction API, which respects
+        PodDisruptionBudgets. DaemonSet and mirror pods are skipped. Pods with no controller,
+        or with emptyDir data, are refused unless `force` / `delete_emptydir_data` say
+        otherwise. Waits up to `timeout_seconds` (default 120) and reports what is left.
+        Always needs approval.
+      input_schema:
+        type: object
+        required: [name]
+        additionalProperties: false
+        properties:
+          name: { type: string, description: Node name. }
+          timeout_seconds: { type: integer, minimum: 1, maximum: 600 }
+          force: { type: boolean, description: "Also evict pods no controller manages (they are not recreated)." }
+          delete_emptydir_data: { type: boolean, description: "Evict pods with emptyDir volumes (the data is lost)." }
+    request:
+      risk: write
+      idempotent: false
+      timeout: 60s
+      max_output: 256KB
+      description: >-
+        Generic Kubernetes API call for what the other tools do not cover. Only the verbs and
+        resources the agent allowlists (constraint `allow`) are accepted; anything else is
+        refused. `resource` is a plural (configmaps, horizontalpodautoscalers); give
+        `api_version` for a resource the server does not know. Secret values are redacted.
+      input_schema:
+        type: object
+        required: [verb, resource]
+        additionalProperties: false
+        properties:
+          verb: { type: string, enum: [get, list, create, update, patch, delete] }
+          resource: { type: string }
+          api_version: { type: string }
+          namespace: { type: string }
+          name: { type: string }
+          subresource: { type: string, description: "e.g. status, scale" }
+          body:
+            description: >-
+              Request body for create, update and patch: an object, or a list of operations
+              for a json patch.
+          patch_type: { type: string, enum: [merge, strategic, json], description: "Default merge." }
+          label_selector: { type: string }
+          field_selector: { type: string }
+          limit: { type: integer, minimum: 1, maximum: 500 }
+  # What an agent may pin (design §9.2). `namespace`: a name pins every call to it; a list
+  # makes it an enum, and the server refuses any namespace outside it (and all-namespace
+  # listings). `cluster`: must equal the bound credential's cluster. `allow` (request only):
+  # the generic tool's allowlist, resource => verbs, e.g.
+  #   request: { allow: { configmaps: [get, list], horizontalpodautoscalers.autoscaling: [get, patch] } }
+  constraints_schema:
+    namespace: { type: [string, array], items: { type: string } }
+    cluster: { type: string }
+    allow: { type: object, additionalProperties: { type: array, items: { type: string } } }
+  # OpenAPPA contracts (design §9.6; shapes as verified against OpenAPPA v0.38.1, ADR-0008
+  # appendix). Object fields, annotations and event messages are written by workloads and
+  # their authors, so every read lowers trust and narrows the audience to the organization.
+  # Writes mutate the cluster and need trusted data, so a person approves them even when an
+  # agent excepts a write tool from the YAML approval default: every run starts untrusted
+  # (ADR-0012). `request` both reads and (allowlisted, approved) writes.
+  contracts:
+    get: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    describe: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    events: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    pod_status: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    rollout_status: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    node_status: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    top: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    scale: { delta: {}, requires: { trust: trusted }, effects: [mutate] }
+    rollout_restart: { delta: {}, requires: { trust: trusted }, effects: [mutate] }
+    rollout_undo: { delta: {}, requires: { trust: trusted }, effects: [mutate] }
+    cordon: { delta: {}, requires: { trust: trusted }, effects: [mutate] }
+    uncordon: { delta: {}, requires: { trust: trusted }, effects: [mutate] }
+    delete_pod: { delta: {}, requires: { trust: trusted }, effects: [mutate] }
+    drain: { delta: {}, requires: { trust: trusted }, effects: [mutate] }
+    request:
+      delta: { audience: [internal], trust: suspicious }
+      requires: {}
+      effects: [mutate]

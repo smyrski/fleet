@@ -1,0 +1,44 @@
+# The subagent of e2e-appa under the real OpenAPPA runtime (spec/e2e/appa_runtime_spec.rb).
+# Its tools are a subset of its parent's, so the shared e2e runtime's policy (e2e-appa's)
+# has a contract for each; it observes on its own and enforces as e2e-appa's child.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-appa-child
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end subagent of e2e-appa; deploys a version under its parent's enforcement.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    mcp:
+      - ref: appaprobe
+        allow: [deploy]
+        policy_exceptions: [deploy]
+    builtins: [finish]
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 0.50
+    max_turns: 4
+    max_tool_calls: 4
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe
+    sanitizers: [redact-secrets]
+    authorities: [fleet-approval]

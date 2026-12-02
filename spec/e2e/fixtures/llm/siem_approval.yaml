@@ -1,0 +1,18 @@
+# spec/e2e/siem_spec.rb: e2e-approval runs whose `echo` the CLI policy sends to an approval.
+# Turn 1 calls shell; turn 2, once the shell result (run, or denied) is in, ends. Both repeat,
+# so the spec's several runs share the script; the tool-result response comes first, since
+# a turn-2 conversation also contains the trigger.
+name: siem-approval
+responses:
+  - match:
+      tool: shell
+    text: "Done."
+    repeat: true
+  - match:
+      contains: "Trigger source"
+    text: "Running the command."
+    tool_calls:
+      - id: toolu_siem_shell
+        name: shell
+        arguments: { command: "echo siem" }
+    repeat: true

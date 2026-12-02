@@ -1,0 +1,52 @@
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-sub-parent
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent that fans out to two subagents and awaits their answers.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    cli:
+      commands: [echo]
+      policy:
+        require_approval: ["^echo "]
+    builtins: [finish]
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 2.00
+    max_turns: 6
+    max_tool_calls: 8
+    max_wallclock: 10m
+
+  subagents:
+    enabled: true
+    max_depth: 1
+    max_concurrent: 2
+    max_total: 4
+    allowed: [e2e-sub-child]
+    budget_share: 0.4
+
+  approvals:
+    approvers: ["@fleet-platform"]
+    timeout: 10m
+    on_timeout: deny
+
+  policy:
+    enforcement: observe

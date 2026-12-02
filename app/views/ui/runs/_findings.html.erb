@@ -1,0 +1,85 @@
+<%# The run's findings (report_findings, design §9.5) as of the newest version; the live
+    view reloads this frame when the agent reports again. %>
+<turbo-frame id="run-findings" data-run-stream-target="findings">
+  <% current = versions.last %>
+  <% if current.nil? %>
+    <p class="empty">No findings reported yet.</p>
+  <% else %>
+    <% findings = current.findings %>
+    <div class="findings">
+      <p class="findings-head">
+        <span class="badge finding-<%= findings["status"] %>"><%= findings["status"].to_s.tr("_", " ") %></span>
+        version <%= current.version %> · turn <%= current.turn %> · <%= at(current.created_at) %>
+      </p>
+      <p class="findings-summary"><%= findings["summary"] %></p>
+
+      <% if (root = findings["root_cause"]) %>
+        <div class="root-cause">
+          <h3>Root cause <span class="confidence"><%= confidence_meter(root["confidence"]) %></span></h3>
+          <p><%= root["statement"] %></p>
+          <%= render "ui/runs/evidence", evidence: root["evidence"] %>
+        </div>
+      <% end %>
+
+      <% if findings["impact"] %>
+        <h3>Impact</h3>
+        <p><%= findings["impact"] %></p>
+      <% end %>
+
+      <% unless findings["hypotheses"].blank? %>
+        <h3>Hypotheses</h3>
+        <ul class="hypotheses">
+          <% sorted_hypotheses(findings["hypotheses"]).each do |hypothesis| %>
+            <li class="hypothesis hypothesis-<%= hypothesis["status"] %>">
+              <span class="badge"><%= hypothesis["status"].tr("_", " ") %></span>
+              <%= confidence_meter(hypothesis["confidence"]) %>
+              <span class="statement"><%= hypothesis["statement"] %></span>
+              <%= render "ui/runs/evidence", evidence: hypothesis["evidence"] %>
+            </li>
+          <% end %>
+        </ul>
+      <% end %>
+
+      <% unless findings["action_items"].blank? %>
+        <h3>Action items</h3>
+        <% action_groups(findings["action_items"]).each do |kind, items| %>
+          <h4><%= kind.tr("_", " ") %></h4>
+          <ul class="action-items">
+            <% items.each do |item| %>
+              <li class="action-<%= item["status"] %>">
+                <span class="badge priority-<%= item["priority"] %>"><%= item["priority"] %></span>
+                <strong><%= item["title"] %></strong>
+                <% if item["owner"] %><span class="owner">· <%= item["owner"] %></span><% end %>
+                <% unless item["status"] == "open" %><span class="item-status">· <%= item["status"].tr("_", " ") %></span><% end %>
+                <% if item["detail"] %><div class="detail"><%= item["detail"] %></div><% end %>
+              </li>
+            <% end %>
+          </ul>
+        <% end %>
+      <% end %>
+
+      <% unless findings["timeline"].blank? %>
+        <h3>Timeline</h3>
+        <ul class="timeline">
+          <% findings["timeline"].each do |entry| %>
+            <li><% if entry["at"] %><span class="mono"><%= entry["at"] %></span> <% end %><%= entry["event"] %></li>
+          <% end %>
+        </ul>
+      <% end %>
+
+      <% if versions.size > 1 %>
+        <details class="findings-history">
+          <summary>History (<%= versions.size %> versions)</summary>
+          <ol>
+            <% versions.reverse_each do |version| %>
+              <li>
+                v<%= version.version %> · turn <%= version.turn %> · <%= at(version.created_at) %> ·
+                <%= version.findings["status"].to_s.tr("_", " ") %>: <%= Fleet::Findings.headline(version.findings) %>
+              </li>
+            <% end %>
+          </ol>
+        </details>
+      <% end %>
+    </div>
+  <% end %>
+</turbo-frame>

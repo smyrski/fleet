@@ -1,0 +1,26 @@
+<h2>Canary</h2>
+<% rollout = status.rollout %>
+<p>Rollout <span class="mono"><%= rollout.id %></span> since <%= at(rollout.started_at) %>:
+  <%= rollout.spec.percent %>% of triggers go to <span class="mono"><%= rollout.candidate_bundle_hash %></span>.
+  <% if rollout.spec.auto %>Decided automatically<% else %>Decided by hand only<% end %>;
+  next: <strong><%= status.decision %></strong> (<%= status.reason %>).</p>
+<table>
+  <thead><tr><th>Arm</th><th>Bundle</th><th>Finished</th><th>Succeeded</th><th>Failed</th><th>Running</th><th>Spend</th><th>Approvals denied</th></tr></thead>
+  <tbody>
+    <% [["stable", status.stable], ["candidate", status.candidate]].each do |arm, s| %>
+      <tr>
+        <td><%= arm %></td><td class="mono"><%= s.bundle_hash %></td><td><%= s.finished %></td><td><%= s.succeeded %></td>
+        <td><%= s.failed %></td><td><%= s.running %></td><td><%= usd(s.spend_usd_micros) %></td><td><%= s.denials %>/<%= s.approvals %></td>
+      </tr>
+    <% end %>
+  </tbody>
+</table>
+<% if rollout.spec.require_eval %><p>Replay eval of the candidate: <%= status.eval_passed ? "passed" : "not passed yet" %>.</p><% end %>
+<div class="actions">
+  <% [["promote", "Promote", "primary"], ["rollback", "Roll back", "danger"]].each do |decision, label, style| %>
+    <form method="post" action="<%= ui_agent_rollout_path(rollout.agent.team, rollout.agent.name, decision) %>">
+      <%= hidden_field_tag :authenticity_token, form_authenticity_token %>
+      <button type="submit" class="<%= style %>"><%= label %></button>
+    </form>
+  <% end %>
+</div>

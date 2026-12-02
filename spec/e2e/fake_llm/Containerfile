@@ -1,0 +1,11 @@
+# Runtime for bin/fleet-fake-llm in compose.e2e.yaml. The code is bind-mounted from the
+# checkout (lib/fleet/testing, bin/fleet-fake-llm), so editing the fake needs no rebuild;
+# only these gems live in the image. Versions match Gemfile.lock. Bump the image tag in
+# compose.e2e.yaml whenever this file changes.
+FROM docker.io/library/ruby:3.4.12-slim-bookworm
+
+RUN gem install --no-document sorbet-runtime:0.6.13610 rack:3.2.8 rackup:2.3.1 webrick:1.9.2
+
+WORKDIR /app
+EXPOSE 8080
+CMD ["ruby", "/app/bin/fleet-fake-llm"]

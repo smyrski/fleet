@@ -1,0 +1,35 @@
+<% content_for :title, "Approvals" %>
+<h1>Approvals inbox</h1>
+<% if approvals.empty? %>
+  <p class="empty">Nothing is waiting for approval.</p>
+<% else %>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Request</th><th>Call</th><th>Reason</th><th>Credential</th><th>Run</th><th>Time left</th><th>Decide</th></tr></thead>
+      <tbody>
+        <% approvals.each do |approval| %>
+          <% request = approval.request %>
+          <tr>
+            <td class="mono"><a href="<%= ui_approval_path(request.id) %>"><%= request.id %></a></td>
+            <td class="mono"><%= call_signature(request.call) %></td>
+            <td><%= request.reason %></td>
+            <td><%= request.credential || "—" %></td>
+            <td class="mono"><a href="<%= ui_run_path(request.run_id) %>"><%= request.run_id %></a> turn <%= request.turn %></td>
+            <td><%= time_left(request.expires_at) %></td>
+            <td>
+              <div class="actions">
+                <% { "approve" => "primary", "deny" => "danger" }.each do |decision, style| %>
+                  <form method="post" action="<%= ui_approval_decision_path(request.id) %>">
+                    <%= hidden_field_tag :authenticity_token, form_authenticity_token %>
+                    <input type="hidden" name="decision" value="<%= decision %>">
+                    <button type="submit" class="<%= style %>"><%= decision.capitalize %></button>
+                  </form>
+                <% end %>
+              </div>
+            </td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+<% end %>

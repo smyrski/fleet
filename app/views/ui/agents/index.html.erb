@@ -1,0 +1,70 @@
+<% content_for :title, "Agents" %>
+<h1>Agents</h1>
+<form class="filters" method="get" action="<%= ui_agents_path %>" role="search">
+  <input type="text" name="q" value="<%= search.query %>" placeholder="Search name, description, team, trigger, tool" aria-label="Search" size="40">
+  <select name="team" aria-label="Team">
+    <option value="">All teams</option>
+    <% facets.teams.each do |team| %>
+      <option value="<%= team %>" <%= "selected" if search.team == team %>><%= team %></option>
+    <% end %>
+  </select>
+  <select name="trigger" aria-label="Trigger type">
+    <option value="">Any trigger</option>
+    <% facets.triggers.each do |type| %>
+      <option value="<%= type %>" <%= "selected" if search.trigger == type %>><%= type %></option>
+    <% end %>
+  </select>
+  <select name="tool" aria-label="Tool or server">
+    <option value="">Any tool</option>
+    <% facets.tools.each do |tool| %>
+      <option value="<%= tool %>" <%= "selected" if search.tool == tool %>><%= tool %></option>
+    <% end %>
+  </select>
+  <button type="submit">Search</button>
+  <% if search.any? %><a href="<%= ui_agents_path %>">Clear</a><% end %>
+</form>
+<% if total.zero? %>
+  <p class="empty">No active agent versions are registered.</p>
+<% elsif entries.empty? %>
+  <p class="empty">No agents match.</p>
+<% else %>
+  <p class="count"><%= entries.size %> of <%= total %> agents</p>
+  <% entries.group_by(&:team).each do |team, team_entries| %>
+    <h2 id="team-<%= team %>"><a href="<%= ui_team_path(team) %>"><%= team %></a></h2>
+    <div class="table-wrap">
+      <table class="catalog">
+        <thead>
+          <tr>
+            <th>Agent</th><th>Owners</th><th>Version</th><th>Canary</th><th>Triggers</th><th>Tools</th>
+            <th>Last run</th><th class="num">Spend (<%= spend_days %> days)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% team_entries.each do |entry| %>
+            <% version = entry.version %>
+            <tr>
+              <td>
+                <a href="<%= ui_agent_path(entry.team, entry.name) %>"><%= entry.name %></a>
+                <% unless version.plan.description.empty? %><div class="description"><%= version.plan.description %></div><% end %>
+              </td>
+              <td><%= list_or(version.plan.owners, "—") %></td>
+              <td class="mono" title="<%= version.bundle_hash %>"><%= short_hash(version.bundle_hash) %></td>
+              <td class="mono"><%= canary_summary(entry.rollout) %></td>
+              <td><%= trigger_summary(version.triggers) %></td>
+              <td><%= list_or(entry.tool_names) %></td>
+              <td>
+                <% if entry.last_run %>
+                  <a href="<%= ui_run_path(entry.last_run.run_id) %>"><%= status_badge(entry.last_run.status) %></a>
+                  <div class="when"><%= at(entry.last_run.started_at) %></div>
+                <% else %>
+                  <span class="empty">never</span>
+                <% end %>
+              </td>
+              <td class="num"><%= usd(entry.spend_usd_micros) %></td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  <% end %>
+<% end %>

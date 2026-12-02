@@ -1,0 +1,17 @@
+server:
+  image:
+    tag: "1.28.0"
+  replicaCount: 3
+  config:
+    numHistoryShards: 4096
+    persistence:
+      default:
+        sql: { host: temporal-db.internal }
+      visibility:
+        sql: { host: temporal-db.internal }
+  frontend: { replicaCount: 3 }
+  history: { replicaCount: 3 }
+  matching: { replicaCount: 3 }
+  worker: { replicaCount: 2 }
+web:
+  replicaCount: 2

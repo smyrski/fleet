@@ -1,0 +1,31 @@
+#!/usr/bin/env ruby
+# typed: strict
+# frozen_string_literal: true
+
+# Fake model provider for end-to-end tests (docs/e2e.md): Fleet::Testing::FakeLLM::App on
+# WEBrick. Runs in the `fake-llm` service of compose.e2e.yaml with only sorbet-runtime,
+# rack, rackup, and webrick installed, so it must not load the rest of Fleet.
+#
+#   FAKE_LLM_PORT (8080)  FAKE_LLM_HOST (0.0.0.0)  FAKE_LLM_SCRIPT (optional initial fixture)
+#   FAKE_LLM_MODELS (comma-separated ids for GET /v1/models)
+#   FAKE_LLM_HOLD_TIMEOUT_MS (120000): how long a `hold` waits for its gate
+
+$LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
+$stdout.sync = true
+
+require "rackup"
+require "rackup/handler/webrick"
+require "fleet/testing/fake_llm"
+
+models = ENV.fetch("FAKE_LLM_MODELS", "").split(",").map(&:strip).reject(&:empty?)
+app = Fleet::Testing::FakeLLM::App.new(
+  models: models.empty? ? Fleet::Testing::FakeLLM::App::DEFAULT_MODELS : models,
+  hold_timeout_ms: Integer(ENV.fetch("FAKE_LLM_HOLD_TIMEOUT_MS", "120000"))
+)
+script = ENV.fetch("FAKE_LLM_SCRIPT", nil)
+app.load(Fleet::Testing::FakeLLM::Script.load_file(script)) if script
+
+port = Integer(ENV.fetch("FAKE_LLM_PORT", "8080"))
+host = ENV.fetch("FAKE_LLM_HOST", "0.0.0.0")
+puts "fake-llm listening on #{host}:#{port}"
+Rackup::Handler::WEBrick.run(app, Host: host, Port: port, AccessLog: [])

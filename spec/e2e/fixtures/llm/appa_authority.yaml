@@ -1,0 +1,15 @@
+# e2e-approval: turn 1 runs `echo` through shell, which the agent's CLI policy sends to an
+# approval (the workflow raises it and waits). Turn 2, once the shell result is in, ends.
+# The call id is fixed so the spec can name the call to the OpenAPPA authority endpoint.
+name: appa-authority
+responses:
+  - match:
+      contains: "Trigger source"
+    text: "Running the approved command."
+    tool_calls:
+      - id: toolu_appa_shell
+        name: shell
+        arguments: { command: "echo approved" }
+  - match:
+      tool: shell
+    text: "The command ran after approval."

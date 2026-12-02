@@ -1,0 +1,12 @@
+#!/usr/bin/env ruby
+# typed: false
+# frozen_string_literal: true
+
+# Notion write-up MCP server over stdio. See docs/design.md §9.7.
+$LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
+require "bundler/setup"
+require "fleet"
+require "fleet/mcp/notion"
+
+server = Fleet::MCP::Notion.from_env(ENV.to_h).build
+MCP::Server::Transports::StdioTransport.new(server).open

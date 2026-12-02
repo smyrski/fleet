@@ -1,0 +1,37 @@
+# Chargeback (design §13): runs in two teams whose ledger rows the spec bills. A parent in
+# e2e-cb-alpha delegates to a child agent of e2e-cb-beta and waits for it; e2e-cb-beta's
+# agent also runs on its own. Every response repeats, so the spec can start as many runs as
+# it likes; the parent's second turn is matched by its spawn's result before its first
+# turn's marker (which stays in the conversation), and the child's task before the
+# parent's marker. Usage differs per step so every ledger row has its own cost.
+name: chargeback
+responses:
+  - match:
+      tool: spawn_subagent
+    repeat: true
+    tool_calls:
+      - name: finish
+        arguments: { status: succeeded, summary: "CB parent done: the child counted." }
+    usage: { input_tokens: 2100, output_tokens: 33, cache_read_tokens: 700, cache_creation_tokens: 0 }
+  - match:
+      contains: "CB-CHILD-TASK"
+    repeat: true
+    tool_calls:
+      - name: finish
+        arguments: { status: succeeded, summary: "CB child counted 42" }
+    usage: { input_tokens: 1300, output_tokens: 21, cache_read_tokens: 0, cache_creation_tokens: 900 }
+  - match:
+      contains: "CB-PARENT"
+    repeat: true
+    text: "Delegating the count to the other team's agent."
+    tool_calls:
+      - name: spawn_subagent
+        arguments: { agent: e2e-cb-beta/cb-child, task: "CB-CHILD-TASK: count the widgets", wait: true }
+    usage: { input_tokens: 1700, output_tokens: 57, cache_read_tokens: 0, cache_creation_tokens: 1100 }
+  - match:
+      contains: "CB-SOLO"
+    repeat: true
+    tool_calls:
+      - name: finish
+        arguments: { status: succeeded, summary: "CB solo run done" }
+    usage: { input_tokens: 900, output_tokens: 13, cache_read_tokens: 0, cache_creation_tokens: 0 }

@@ -1,0 +1,158 @@
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: k8s-alert-triage
+  team: payments
+  owners: ["@payments-oncall"]
+  description: Triage Kubernetes alerts for payments services and propose remediation.
+
+spec:
+  instructions: agent.md
+  skills:
+    - skills/loki-query-patterns.md
+    # In an agents repo this is `- shared: investigation-writeup`; the example symlinks the
+    # platform's copy so it validates and bundles from inside the platform repo.
+    - skills/investigation-writeup.md
+
+  model:
+    primary: default-smart
+    fallbacks: [anthropic/claude-sonnet-5-5]
+    params:
+      max_output_tokens: 4096
+
+  triggers:
+    - type: alertmanager
+      match:
+        labels:
+          namespace: payments
+          severity: [critical, warning]
+      dedupe_key: "{{ alert.fingerprint }}"
+      on_resolve: signal
+      concurrency:
+        policy: dedupe
+        max_parallel: 5
+    - type: api
+      allowed_callers: ["team:payments", "svc:incident-bot"]
+
+  tools:
+    mcp:
+      # Kubernetes, Loki, Prometheus and Notion are platform tool services (ADR-0011): mounted in
+      # the control plane, they lease the credentials named here themselves, with the run's tool
+      # token, so no cluster, Loki or Notion token enters the sandbox. A server only gets the
+      # credentials named for it (design §9.2), never the first one whose engine happens to
+      # match.
+      #
+      # Cluster state and the one change the agent may make, a rollback (ADR-0011 §2). Every
+      # call is pinned to the payments namespace. rollout_undo is a write: a person approves
+      # each call (the YAML default, and its contract needs trusted data the run never has,
+      # ADR-0012), and only an approved call leases the rollback credential.
+      - ref: kubernetes
+        allow: [get, describe, events, pod_status, rollout_status, rollout_undo]
+        constraints:
+          "*": { namespace: payments }
+        credentials:
+          read: [k8s-payments-ro]          # every read tool
+          write: [k8s-payments-rollback]   # rollout_undo, leased only once approved
+      - ref: loki
+        allow: [query, label_values]
+        constraints:
+          query: { tenant: payments }
+        credentials: [loki-token]
+      # Metrics, alerts and scrape health from the platform Prometheus (ADR-0011 §2), read
+      # only. The matcher keeps every query inside the payments namespace: the service refuses
+      # a selector without it. The in-cluster Prometheus takes no auth, so no credential is
+      # bound (the catalog's kv need is optional; bind one for a bearer or basic auth).
+      - ref: prometheus
+        allow: [query, query_range, alerts, rules, series]
+        constraints:
+          "*": { matcher: 'namespace="payments"' }
+      # Write-ups go to the investigations database through the platform template
+      # (design §9.7). A new page in a scoped database is low blast radius, so
+      # create_writeup is excepted from the write-tool approval default.
+      - ref: notion
+        allow: [search, create_writeup]
+        constraints:
+          create_writeup: { template: investigation }
+        policy_exceptions: [create_writeup]
+        credentials: [notion-token]
+    # The shell is for text work on tool output (ADR-0011): no credentials, no services.
+    cli:
+      commands: [jq, grep]
+      policy:
+        allow:
+          - "^jq "
+          - "^grep "
+    scripts:
+      - path: scripts/crash_signature.py
+      - path: scripts/deploy_window.rb
+        timeout: 30s
+        credentials: [github-app]
+    builtins: [ask_human, post_message, load_skill, read_more, remember, recall, finish]
+
+  credentials:
+    # The kubernetes tool service's read and write bindings. Each names its namespace, so the
+    # Vault role and the namespace it is scoped to are reviewed with the agent.
+    - name: k8s-payments-ro
+      engine: kubernetes
+      role: payments-readonly
+      namespace: payments
+      ttl: 30m
+    - name: k8s-payments-rollback
+      engine: kubernetes
+      role: payments-rollback
+      namespace: payments
+      ttl: 10m
+      require_approval: true             # leased only for an approved rollout_undo
+    - name: github-app
+      engine: github
+      repos: ["org/payments-api"]
+      permissions: { contents: read, pull_requests: read }
+    # kv paths are <mount>/<path>, as `vault kv get` takes them; the tool service reads the
+    # KV v2 API path secret/data/fleet/loki/payments.
+    - name: loki-token
+      engine: kv
+      path: secret/fleet/loki/payments
+    - name: notion-token
+      engine: kv
+      path: secret/fleet/notion/payments
+
+  # Every sandbox runs the platform base image. The cluster, Loki, Prometheus and Notion are
+  # reached through the control plane, so the only egress is GitHub, for the deploy_window script.
+  sandbox:
+    resources: { cpu: "1", memory: 2Gi, scratch: 512Mi }
+    egress:
+      allow:
+        - api.github.com:443
+    lifetime: per_run
+    isolation: strong
+
+  budget:
+    max_usd: 5.00
+    max_turns: 60
+    max_tool_calls: 150
+    max_wallclock: 2h
+    on_exhausted: summarize_and_stop
+
+  approvals:
+    approvers: ["@payments-oncall"]
+    channel: "#payments-oncall"
+    timeout: 30m
+    on_timeout: deny
+
+  policy:
+    enforcement: observe
+    principal: trigger
+    audience:
+      internal: ["@slack:channel/#payments-oncall", "@github:repo/org/payments-api"]
+    sanitizers: [redact-secrets, redact-email]
+    authorities: [fleet-approval]
+
+  output:
+    slack:
+      channel: "#payments-oncall"
+      thread_per_run: true
+    retain_transcript: 90d
+
+  memory:
+    scope: agent
+    max_entries: 500

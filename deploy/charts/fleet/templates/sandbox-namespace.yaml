@@ -1,0 +1,33 @@
+{{- $ns := .Values.sandbox.namespace }}
+{{- if .Values.sandboxNamespace.create }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    {{- include "fleet.labels" . | nindent 4 }}
+    {{- with .Values.sandboxNamespace.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  annotations:
+    # Uninstalling the release must not delete running sandboxes with their namespace.
+    helm.sh/resource-policy: keep
+{{- end }}
+{{- if .Values.sandboxNamespace.defaultDenyNetworkPolicy }}
+---
+# Baseline for the sandbox namespace: a pod no other policy selects has no ingress and no
+# egress. Each run's NetworkPolicy (created by control, design §9.1) adds DNS, the agent's
+# sandbox.egress and sandbox.platformEgress for that run's pod only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "fleet.fullname" . }}-sandbox-default-deny
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fleet.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+{{- end }}

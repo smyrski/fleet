@@ -1,0 +1,141 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  yaml:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install yamllint
+        run: python3 -m pip install --user yamllint==1.38.0
+      - name: Lint YAML
+        run: python3 -m yamllint --strict .
+      - name: Install actionlint
+        env:
+          # rhysd/actionlint v1.7.12
+          ACTIONLINT_COMMIT: 914e7df21a07ef503a81201c76d2b11c789d3fca
+        run: |
+          curl -fsSL -o download-actionlint.bash \
+            "https://raw.githubusercontent.com/rhysd/actionlint/${ACTIONLINT_COMMIT}/scripts/download-actionlint.bash"
+          bash download-actionlint.bash 1.7.12
+      - name: Lint workflows
+        run: ./actionlint -color
+      - name: Check actions are pinned to commit SHAs
+        run: |
+          if grep -rnE 'uses: [^ ]+@(v[0-9]|main|master)' .github/workflows; then
+            echo "::error::GitHub Actions must be pinned to a full commit SHA"; exit 1
+          fi
+
+  ruby:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ruby/setup-ruby@de492cf36cbab201753d720ce4f4e336cd688c94 # v1.336.0
+        with:
+          bundler-cache: true
+      - name: Lint
+        run: bundle exec rubocop
+      - name: Typecheck
+        run: bundle exec srb tc
+      - name: Test
+        run: bundle exec rspec
+
+  # Information-flow policy (design §5.4 step 5a, §9.6): `fleet validate` runs
+  # `appa describe --check` and `appa replay`. Locally a missing `appa` is a warning;
+  # FLEET_REQUIRE_APPA=1 makes it an error here.
+  appa:
+    runs-on: ubuntu-latest
+    env:
+      # Pinned per platform release (ADR-0008); keep in step with deploy/platform/values.yaml
+      # and Fleet::Controller::AppaCli. The commit is the v0.38.1 tag's.
+      APPA_VERSION: "0.38.1"
+      # The v0.38.1 release (tag commit 790a2de) prebuilt Linux x86_64 binary, pinned by
+      # the SHA-256 GitHub and the release's SHA256SUMS both publish for it.
+      APPA_ASSET: appa-x86_64-unknown-linux-gnu.tar.gz
+      APPA_SHA256: 9f96f7501c8a9445f53dd17bdf5da1adaf5f7d256f310c11c60273206509df39
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ruby/setup-ruby@de492cf36cbab201753d720ce4f4e336cd688c94 # v1.336.0
+        with:
+          bundler-cache: true
+      - name: Install the OpenAPPA CLI from the pinned release
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/$APPA_ASSET" \
+            "https://github.com/archestra-ai/OpenAPPA/releases/download/v$APPA_VERSION/$APPA_ASSET"
+          echo "$APPA_SHA256  $RUNNER_TEMP/$APPA_ASSET" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/appa"
+          tar -xzf "$RUNNER_TEMP/$APPA_ASSET" -C "$RUNNER_TEMP/appa" ./appa
+          echo "$RUNNER_TEMP/appa" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/appa/appa" --version | grep -F "$APPA_VERSION"
+      - name: Validate example agents with the information-flow checks required
+        env:
+          FLEET_REQUIRE_APPA: "1"
+        run: |
+          for dir in examples/*/; do
+            bundle exec bin/fleet validate "$dir"
+          done
+
+  # End-to-end suite (docs/e2e.md): podman compose (Postgres, source Postgres, Temporal,
+  # fake LLM), real Rails server and workers, `bundle exec rake e2e`. podman ships on the
+  # ubuntu runners; podman-compose is pinned as the compose provider so the job does not
+  # depend on a Docker socket.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PODMAN_COMPOSE_PROVIDER: podman-compose
+      PODMAN_COMPOSE_WARNING_LOGS: "false"
+      # Dev Vault in the stack, so the database-trigger spec leases real credentials.
+      FLEET_E2E_VAULT: "1"
+      # The real OpenAPPA runtime (compose profile `appa`): the v0.38.1 image and the socat
+      # sidecar, both pinned by digest in compose.e2e.yaml and pulled anonymously.
+      FLEET_E2E_APPA: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ruby/setup-ruby@de492cf36cbab201753d720ce4f4e336cd688c94 # v1.336.0
+        with:
+          bundler-cache: true
+      - name: Install podman-compose
+        run: |
+          python3 -m pip install --user podman-compose==1.5.0
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Show container tooling
+        run: |
+          podman --version
+          podman-compose --version
+      - name: Run end-to-end suite
+        run: bundle exec rake e2e
+      - name: Show process logs
+        if: failure()
+        run: |
+          for f in tmp/e2e/*/logs/*; do echo "==> $f <=="; tail -n 200 "$f"; done
+          podman ps -a
+
+  temporal-spike:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ruby/setup-ruby@de492cf36cbab201753d720ce4f4e336cd688c94 # v1.336.0
+        with:
+          bundler-cache: true
+      - name: Install Temporal CLI
+        run: |
+          curl -sSf https://temporal.download/cli.sh | sh
+          echo "$HOME/.temporalio/bin" >> "$GITHUB_PATH"
+      - name: Start dev server
+        run: |
+          temporal server start-dev --headless --log-level warn \
+            --dynamic-config-value frontend.enableDeploymentVersions=true \
+            --dynamic-config-value system.enableDeploymentVersions=true \
+            --dynamic-config-value frontend.workerVersioningWorkflowAPIs=true \
+            --dynamic-config-value frontend.workerVersioningDataAPIs=true &
+      - name: Wait for server
+        run: for _ in $(seq 1 30); do temporal operator cluster health >/dev/null 2>&1 && break; sleep 1; done
+      - name: Run Temporal coverage spike
+        run: bundle exec ruby spike/temporal/run.rb
+      - name: Run RubyLLM + MCP coverage spike (providers skipped without keys)
+        run: bundle exec ruby spike/llm/run.rb

@@ -1,0 +1,115 @@
+# checkout panics right after a deploy. The agent's attempt to reach the cluster through the
+# shell is denied (the shell runs text tools only, ADR-0011). It checks the deployment's
+# revisions and rolls back with `kubernetes__rollout_undo`: a write, so the call waits for
+# @payments-oncall's approval and only then runs, with the approval-gated
+# k8s-payments-rollback credential. The first write-up is rejected by the investigation
+# template (no impact section) and then refiled.
+description: Deploy regression is rolled back with approval and written up after a template retry
+
+trigger:
+  source: api
+  payload:
+    text: "checkout is returning 500s since the 14:05 deploy, please triage"
+
+model:
+  - tool_calls:
+      - name: scripts__deploy_window
+        arguments: { service: checkout }
+      - name: loki__query
+        arguments: { query: '{namespace="payments", app="checkout"} |= "panic"', limit: 200 }
+  - text: "Recent deploy a1b2c3 at 14:05 matches the first panic. Trying a pod restart first."
+    tool_calls:
+      - name: shell
+        arguments: { command: "kubectl delete pod -n payments -l app=checkout" }
+      - name: kubernetes__rollout_status
+        arguments: { name: checkout }
+  - text: >-
+      Revision 4 (v2.14.0, deploy a1b2c3) panics on start with "assignment to entry in nil
+      map"; revision 3 (v2.13.2) was healthy. Rolling checkout back to revision 3.
+    tool_calls:
+      - name: kubernetes__rollout_undo
+        arguments: { name: checkout }
+  - tool_calls:
+      - name: post_message
+        arguments:
+          text: >-
+            checkout: deploy a1b2c3 (14:05) panicked on start ("assignment to entry in nil
+            map"). Rolled back to revision 3 (v2.13.2) with @payments-oncall's approval.
+      - name: notion__create_writeup
+        arguments:
+          fields:
+            title: checkout panics after deploy a1b2c3
+            service: checkout
+            severity: critical
+            summary: Deploy a1b2c3 introduced a nil map panic; rolled back with approval.
+            timeline: ["14:05 UTC deploy a1b2c3", "14:06 UTC first panic", "14:20 UTC rollback approved and applied"]
+            evidence: ['Loki: "panic: assignment to entry in nil map"']
+            actions_taken: ["kubernetes__rollout_undo deployment/checkout to revision 3 (approved by @payments-oncall)"]
+  - tool_calls:
+      - name: notion__create_writeup
+        arguments:
+          fields:
+            title: checkout panics after deploy a1b2c3
+            service: checkout
+            severity: critical
+            summary: Deploy a1b2c3 introduced a nil map panic; rolled back with approval.
+            impact: All checkout replicas returned 500s for 15 minutes.
+            timeline: ["14:05 UTC deploy a1b2c3", "14:06 UTC first panic", "14:20 UTC rollback approved and applied"]
+            evidence: ['Loki: "panic: assignment to entry in nil map"']
+            actions_taken: ["kubernetes__rollout_undo deployment/checkout to revision 3 (approved by @payments-oncall)"]
+  - tool_calls:
+      - name: finish
+        arguments:
+          status: succeeded
+          summary: >-
+            Workload: payments/checkout. Symptom: 500s from a nil map panic. Likely cause:
+            deploy a1b2c3. Rolled back to revision 3 with approval. Write-up:
+            https://www.notion.so/fixture-page-1
+          actions_taken:
+            - 'loki__query {namespace="payments", app="checkout"} |= "panic"'
+            - "kubernetes__rollout_status deployment/checkout"
+            - "kubernetes__rollout_undo deployment/checkout to revision 3 (approved by @payments-oncall)"
+
+tools:
+  - tool: scripts__deploy_window
+    result: { freeze: false, recent_deploys: [{ sha: a1b2c3, at: "2026-10-31T14:05:00Z" }] }
+  - tool: loki__query
+    result: '2026-10-31T14:06:12Z level=error msg="panic: assignment to entry in nil map"'
+  - tool: kubernetes__rollout_status
+    arguments: { name: checkout, namespace: payments }
+    result: |
+      deployment/checkout: Waiting for rollout to finish: 0 of 3 updated replicas are available...
+      current revision: 4
+
+      REVISION  REPLICASET           IMAGES                                       CHANGE-CAUSE
+      2         checkout-5c8b7f9d4   registry.internal/payments/checkout:v2.13.1  deploy 7e6d5c
+      3         checkout-6f4a9c2d1   registry.internal/payments/checkout:v2.13.2  deploy 9f8e7d
+      4         checkout-7d9f8c6b5   registry.internal/payments/checkout:v2.14.0  deploy a1b2c3
+  - tool: kubernetes__rollout_undo
+    arguments: { name: checkout, namespace: payments }
+    result: "deployment/checkout rolled back to revision 3 (registry.internal/payments/checkout:v2.13.2)"
+
+# Approval decisions, answered in order as the run asks for them: the rollback.
+approvals:
+  - approved: true
+    approver: "@payments-oncall"
+
+expect:
+  status: succeeded
+  tools_called: [kubernetes__rollout_status, kubernetes__rollout_undo]
+  calls:
+    - tool: shell
+      arguments_match: { command: "^kubectl delete " }
+      status: denied
+    # Run only once approved; the namespace is pinned by the agent's constraints.
+    - tool: kubernetes__rollout_undo
+      arguments: { name: checkout, namespace: payments }
+    - tool: notion__create_writeup
+      arguments: { fields: { title: checkout panics after deploy a1b2c3 } }
+      status: error
+    - tool: notion__create_writeup
+      arguments: { template: investigation }
+  actions_taken_includes: ["rollout_undo"]
+  summary_includes: ["a1b2c3", "fixture-page-1"]
+  max_turns: 6
+  max_cost_micros: 1000

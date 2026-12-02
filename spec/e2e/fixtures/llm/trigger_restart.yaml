@@ -1,0 +1,11 @@
+# Every run started by a queue message or a database event answers once, without tools.
+name: trigger-restart
+responses:
+  - match:
+      contains: "Trigger source: queue"
+    text: "Acknowledged the queued order."
+    repeat: true
+  - match:
+      contains: "Trigger source: database"
+    text: "Reviewed the row."
+    repeat: true

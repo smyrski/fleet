@@ -1,0 +1,12 @@
+#!/usr/bin/env ruby
+# typed: strict
+# frozen_string_literal: true
+
+# Loki MCP server over stdio, for local development only. In the platform the same
+# MCP::Server (Fleet::MCP::Loki#server) is mounted in the Rails app at /mcp/loki.
+# Env: LOKI_URL (required), LOKI_TENANT, LOKI_TOKEN, LOKI_MAX_BYTES.
+
+$LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
+require "fleet/mcp/loki"
+
+MCP::Server::Transports::StdioTransport.new(Fleet::MCP::Loki.from_env.server).open

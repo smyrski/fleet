@@ -1,0 +1,27 @@
+#!/usr/bin/env ruby
+# typed: strict
+# frozen_string_literal: true
+
+# Serves an agent bundle's scripts as MCP tools.
+#   fleet-scripts-server <bundle-root>            streamable HTTP on 127.0.0.1:18790/mcp (sandbox default)
+#   fleet-scripts-server <bundle-root> --stdio    stdio, for local development
+# Env: FLEET_SCRIPTS_PORT, FLEET_PLAN_JSON, VAULT_ADDR/VAULT_TOKEN, FLEET_PYTHON, FLEET_PYTHON_SDK.
+
+$LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
+require "fleet/sandbox/scripts_server"
+
+bundle_dir = ARGV.find { |a| !a.start_with?("--") }
+if bundle_dir.nil?
+  warn "usage: fleet-scripts-server <bundle-root> [--stdio]"
+  exit 2
+end
+
+scripts = Fleet::Sandbox::ScriptsServer.from_bundle(bundle_dir)
+if ARGV.include?("--stdio")
+  MCP::Server::Transports::StdioTransport.new(scripts.server).open
+else
+  host = scripts.http_host(port: ENV.fetch("FLEET_SCRIPTS_PORT", Fleet::Sandbox::ScriptsServer::DEFAULT_PORT).to_i)
+  host.start
+  %w[INT TERM].each { |sig| trap(sig) { host.stop } }
+  sleep
+end

@@ -1,0 +1,31 @@
+# Platform-owned write-up template rendered by the Notion MCP server's create_writeup tool.
+# The model supplies the fields; the tool turns them into Notion properties and blocks.
+name: investigation
+description: Production investigation write-up (incident triage, alert analysis, root cause).
+title: "{{service}}: {{title}}"
+properties:
+  Service: { type: select, from: service }
+  Severity: { type: select, from: severity, options: [critical, high, medium, low] }
+  Status: { type: select, value: Draft }
+  Alert: { type: rich_text, from: alert }
+  Run: { type: url, from: run_url, platform: true }
+fields:
+  title: { description: "Short, specific title of the finding", required: true }
+  service: { description: "Service or workload investigated", required: true }
+  severity: { description: "Severity of the impact", required: true }
+  alert: { description: "Alert name or trigger that started the investigation", required: false }
+sections:
+  - { key: summary, heading: Summary, required: true, format: text,
+      description: "Two or three sentences: what happened, impact, current state" }
+  - { key: impact, heading: Impact, required: true, format: text,
+      description: "Who or what was affected, for how long, with numbers where known" }
+  - { key: timeline, heading: Timeline, required: true, format: bullets,
+      description: "Chronological events with UTC timestamps" }
+  - { key: evidence, heading: Evidence, required: true, format: bullets,
+      description: "Log lines, metrics, commands run, with where they came from" }
+  - { key: root_cause, heading: Root cause, required: false, format: text,
+      description: "Best current explanation; say if unconfirmed" }
+  - { key: actions_taken, heading: Actions taken, required: true, format: bullets,
+      description: "What the agent or humans changed, including approvals" }
+  - { key: follow_ups, heading: Follow-ups, required: false, format: bullets,
+      description: "Open items with suggested owners" }

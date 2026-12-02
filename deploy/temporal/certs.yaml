@@ -1,0 +1,68 @@
+# cert-manager resources for Temporal mTLS. Apply before the Helm install.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: { name: temporal-selfsigned, namespace: temporal }
+spec: { selfSigned: {} }
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: { name: temporal-ca, namespace: temporal }
+spec:
+  isCA: true
+  commonName: temporal-ca
+  secretName: temporal-ca
+  duration: 87600h
+  privateKey: { algorithm: ECDSA, size: 256 }
+  issuerRef: { name: temporal-selfsigned, kind: Issuer }
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: { name: temporal-ca, namespace: temporal }
+spec:
+  ca: { secretName: temporal-ca }
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: { name: temporal-internode, namespace: temporal }
+spec:
+  secretName: temporal-internode-tls
+  commonName: temporal-internode
+  dnsNames: [temporal-internode, temporal-frontend, temporal-history, temporal-matching, temporal-worker]
+  duration: 2160h
+  renewBefore: 360h
+  usages: [server auth, client auth]
+  issuerRef: { name: temporal-ca, kind: Issuer }
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: { name: temporal-frontend, namespace: temporal }
+spec:
+  secretName: temporal-frontend-tls
+  commonName: temporal-frontend
+  dnsNames: [temporal-frontend, temporal-frontend.temporal, temporal-frontend.temporal.svc]
+  duration: 2160h
+  renewBefore: 360h
+  usages: [server auth]
+  issuerRef: { name: temporal-ca, kind: Issuer }
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: { name: temporal-ui-client, namespace: temporal }
+spec:
+  secretName: temporal-ui-client-tls
+  commonName: temporal-ui
+  duration: 2160h
+  renewBefore: 360h
+  usages: [client auth]
+  issuerRef: { name: temporal-ca, kind: Issuer }
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: { name: fleet-worker-client, namespace: temporal }
+spec:
+  secretName: fleet-worker-client-tls
+  commonName: fleet-worker
+  duration: 720h
+  renewBefore: 240h
+  usages: [client auth]
+  issuerRef: { name: temporal-ca, kind: Issuer }

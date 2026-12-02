@@ -1,0 +1,12 @@
+# spec/e2e/catalog_spec.rb: either version of catalog-triage answers with text at once, so
+# its run succeeds after one priced turn.
+name: catalog
+responses:
+  - match: { contains: "CATALOG-TRIAGE-V1" }
+    text: "Catalog triage v1 checked the trigger. Nothing to report."
+    usage: { input_tokens: 300, output_tokens: 30 }
+    repeat: true
+  - match: { contains: "CATALOG-TRIAGE-V2" }
+    text: "Catalog triage v2 checked the trigger. Nothing to report."
+    usage: { input_tokens: 300, output_tokens: 30 }
+    repeat: true

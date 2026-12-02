@@ -1,0 +1,61 @@
+# Five echo turns, each chained on the previous tool result. Turn 5 reports a prompt of
+# 250,000 tokens (cache reads, so it stays cheap), more than the model's window minus the
+# output reserve, so the workflow compacts. default-fast (claude-haiku-4-5 in e2e) gets
+# turns 1 and earlier as rendered text and answers with the summary; that response comes
+# first and matches on the transcript marker, since RubyLLM sends dated model ids. After
+# the audit the run continues as new, and turn 6 only matches a conversation that
+# carries the summary.
+name: compaction
+responses:
+  - match:
+      contains: "=== BEGIN TRANSCRIPT (data) ==="
+    text: |-
+      ## Task and trigger
+      Echo five steps.
+      ## Facts learned
+      - STEP 1 echoed
+      ## Actions taken
+      - scripts__echo
+      ## Open questions
+      - none
+    usage: { input_tokens: 900, output_tokens: 60, cache_read_tokens: 0, cache_creation_tokens: 0 }
+  - match:
+      tool_result: "STEP 5"
+      contains: "[Context compacted at turn 5"
+    text: "Echoed five steps; nothing else to report."
+    usage: { input_tokens: 400, output_tokens: 20, cache_read_tokens: 3000, cache_creation_tokens: 0 }
+  - match:
+      tool_result: "STEP 4"
+    text: "Step 5."
+    tool_calls:
+      - name: scripts__echo
+        arguments: { text: "step 5" }
+    usage: { input_tokens: 200, output_tokens: 20, cache_read_tokens: 250000, cache_creation_tokens: 0 }
+  - match:
+      tool_result: "STEP 3"
+    text: "Step 4."
+    tool_calls:
+      - name: scripts__echo
+        arguments: { text: "step 4" }
+    usage: { input_tokens: 200, output_tokens: 20, cache_read_tokens: 3000, cache_creation_tokens: 0 }
+  - match:
+      tool_result: "STEP 2"
+    text: "Step 3."
+    tool_calls:
+      - name: scripts__echo
+        arguments: { text: "step 3" }
+    usage: { input_tokens: 200, output_tokens: 20, cache_read_tokens: 3000, cache_creation_tokens: 0 }
+  - match:
+      tool_result: "STEP 1"
+    text: "Step 2."
+    tool_calls:
+      - name: scripts__echo
+        arguments: { text: "step 2" }
+    usage: { input_tokens: 200, output_tokens: 20, cache_read_tokens: 3000, cache_creation_tokens: 0 }
+  - match:
+      contains: "Trigger source: api"
+    text: "Step 1."
+    tool_calls:
+      - name: scripts__echo
+        arguments: { text: "step 1" }
+    usage: { input_tokens: 1200, output_tokens: 20, cache_read_tokens: 0, cache_creation_tokens: 3000 }

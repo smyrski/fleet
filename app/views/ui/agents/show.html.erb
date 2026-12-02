@@ -1,0 +1,179 @@
+<% content_for :title, "#{version.team}/#{version.name}" %>
+<% plan = version.plan %>
+<h1><a href="<%= ui_team_path(version.team) %>"><%= version.team %></a>/<%= version.name %></h1>
+<% unless plan.description.empty? %><p class="description"><%= plan.description %></p><% end %>
+<div class="cards">
+  <div class="card"><div class="value"><%= usd(spend_today) %></div><div class="label">spend today</div></div>
+  <div class="card"><div class="value"><%= usd(spend_month) %></div><div class="label">spend this month</div></div>
+  <div class="card"><div class="value"><%= runs.size %></div><div class="label">recent runs</div></div>
+</div>
+<dl class="meta">
+  <dt>Owners</dt><dd><%= list_or(plan.owners, "—") %></dd>
+  <dt>Active version</dt><dd class="mono"><%= version.bundle_hash %> (<%= version.bundle_uri %>)</dd>
+  <dt>Commit</dt><dd class="mono"><%= version.commit_sha || "—" %></dd>
+  <dt>Registered</dt><dd><%= at(version.created_at) %></dd>
+  <dt>Canary</dt><dd class="mono"><%= canary_summary(rollout&.rollout) %></dd>
+</dl>
+
+<h2>Instructions</h2>
+<details class="instructions">
+  <summary>agent.md</summary>
+  <pre><%= Fleet::Controller::Prompt.instructions(plan.system_prompt) %></pre>
+</details>
+<% unless plan.skills.empty? %>
+  <ul class="skills">
+    <% plan.skills.each do |skill| %><li><strong class="mono"><%= skill.name %></strong>: <%= skill.description %></li><% end %>
+  </ul>
+<% end %>
+
+<h2>Triggers</h2>
+<% if version.triggers.empty? %>
+  <p class="empty">No triggers: runs start only through the API.</p>
+<% else %>
+  <div class="table-wrap">
+    <table class="triggers">
+      <thead><tr><th>Type</th><th>Settings</th></tr></thead>
+      <tbody>
+        <% version.triggers.each do |trigger| %>
+          <tr><td><%= trigger["type"] %></td><td class="mono"><%= trigger_config(trigger) %></td></tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+<% end %>
+
+<h2>Models</h2>
+<dl class="meta">
+  <dt>Primary</dt><dd class="mono"><%= model_route(plan.model.primary, models) %></dd>
+  <dt>Fallbacks</dt><dd class="mono"><%= list_or(plan.model.fallbacks.map { |name| model_route(name, models) }) %></dd>
+  <dt>Max output</dt><dd><%= plan.model.params.max_output_tokens %> tokens</dd>
+</dl>
+
+<h2>Tools</h2>
+<div class="table-wrap">
+  <table class="tools">
+    <thead><tr><th>Tool</th><th>Source</th><th>Server</th><th>Risk</th><th class="num">Timeout</th><th>Pinned</th><th>Description</th></tr></thead>
+    <tbody>
+      <% plan.tools.each do |tool| %>
+        <tr>
+          <td class="mono"><%= tool.name %></td><td><%= tool.source %></td><td class="mono"><%= tool.server || "—" %></td>
+          <td><%= tool_flags(tool) %></td><td class="num"><%= tool.timeout_seconds %>s</td>
+          <td class="mono"><%= redacted_json(tool.pinned_arguments) %></td><td><%= tool.description %></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+</div>
+<h3>MCP servers</h3>
+<% if plan.mcp_servers.empty? %>
+  <p class="empty">No MCP servers.</p>
+<% else %>
+  <div class="table-wrap">
+    <table class="servers">
+      <thead><tr><th>Server</th><th>Transport</th><th>Location</th><th>Credentials</th></tr></thead>
+      <tbody>
+        <% plan.mcp_servers.each do |server| %>
+          <tr>
+            <td class="mono"><%= server.name %></td><td><%= server.transport %></td>
+            <td class="mono"><%= server_location(server) %></td><td><%= list_or(server.credentials) %><% unless server.write_credentials.empty? %>; write tools: <%= list_or(server.write_credentials) %><% end %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+<% end %>
+<h3>Shell</h3>
+<dl class="meta">
+  <dt>Text tools</dt><dd class="mono"><%= list_or(plan.sandbox.cli) %></dd>
+  <dt>Allowed</dt><dd class="mono"><%= list_or(plan.cli_policy.allow) %></dd>
+  <dt>Need approval</dt><dd class="mono"><%= list_or(plan.cli_policy.require_approval) %></dd>
+  <dt>Denied</dt><dd class="mono"><%= list_or(plan.cli_policy.deny) %></dd>
+  <dt>Egress</dt><dd class="mono"><%= list_or(plan.sandbox.egress) %></dd>
+  <dt>Sandbox</dt><dd>platform base image, <%= plan.sandbox.isolation %> isolation</dd>
+</dl>
+
+<h2>Credentials</h2>
+<% if plan.credentials.empty? %>
+  <p class="empty">No credentials.</p>
+<% else %>
+  <div class="table-wrap">
+    <table class="credentials">
+      <thead><tr><th>Name</th><th>Engine</th><th>Role</th><th class="num">TTL</th><th>Approval</th></tr></thead>
+      <tbody>
+        <% plan.credentials.each do |credential| %>
+          <tr>
+            <td class="mono"><%= credential.name %></td><td><%= credential.engine %></td>
+            <td class="mono"><%= credential.role || "—" %></td><td class="num"><%= credential.ttl_seconds %>s</td>
+            <td><%= credential.require_approval ? "required" : "—" %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+<% end %>
+
+<h2>Policy and limits</h2>
+<dl class="meta">
+  <dt>OpenAPPA</dt><dd><span class="badge badge-appa-<%= plan.flow_policy.enforcement %>"><%= plan.flow_policy.enforcement %></span> (principal <%= plan.flow_policy.principal %>)</dd>
+  <dt>Sanitizers</dt><dd class="mono"><%= list_or(plan.flow_policy.sanitizers) %></dd>
+  <dt>Authorities</dt><dd class="mono"><%= list_or(plan.flow_policy.authorities) %></dd>
+  <dt>Lowers trust</dt><dd class="mono"><%= list_or(plan.taint.lowers.map { |tool, rank| "#{tool} → #{rank}" }) %></dd>
+  <dt>Budget per run</dt><dd><%= budget_summary(plan.budget) %>, on exhaustion: <%= plan.budget.on_exhausted %></dd>
+  <dt>Quotas</dt><dd><%= quota_summary(plan.quotas) %></dd>
+  <dt>Approvers</dt><dd><%= list_or(plan.approvals.approvers, "anyone") %></dd>
+  <dt>Approval timeout</dt><dd><%= plan.approvals.timeout_seconds %>s, then <%= plan.approvals.on_timeout %></dd>
+</dl>
+
+<h2>Subagents</h2>
+<% subagents = plan.subagents %>
+<% if subagents.enabled %>
+  <p>May spawn:
+    <% subagents.allowed.each do |allowed| %>
+      <% child = subagent_ref(allowed, version.team) %>
+      <a class="subagent" href="<%= ui_agent_path(child.team, child.name) %>"><%= child %></a>
+    <% end %>
+  </p>
+  <p>Up to <%= subagents.max_depth %> levels deep, <%= subagents.max_concurrent %> at a time, <%= subagents.max_total %> per run; each gets at most <%= ppm_percent(subagents.budget_share_ppm) %> of the remaining budget.</p>
+<% else %>
+  <p class="empty">Cannot spawn subagents.</p>
+<% end %>
+
+<% if rollout %><%= render "ui/agents/rollout", status: rollout %><% end %>
+
+<h2>Versions</h2>
+<div class="table-wrap">
+  <table class="versions">
+    <thead><tr><th>Bundle</th><th>Commit</th><th>Registered</th><th>State</th></tr></thead>
+    <tbody>
+      <% versions.each do |v| %>
+        <tr>
+          <td class="mono" title="<%= v.bundle_hash %>"><%= short_hash(v.bundle_hash) %></td>
+          <td class="mono"><%= short_hash(v.commit_sha) %></td><td><%= at(v.created_at) %></td>
+          <td><%= version_state(v, rollout) %></td>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+</div>
+<h3>Rollouts</h3>
+<% if rollouts.empty? %>
+  <p class="empty">No canary rollouts.</p>
+<% else %>
+  <div class="table-wrap">
+    <table class="rollouts">
+      <thead><tr><th>Rollout</th><th>Stable</th><th>Candidate</th><th class="num">Percent</th><th>Started</th><th>Decided</th><th>Outcome</th></tr></thead>
+      <tbody>
+        <% rollouts.each do |r| %>
+          <tr>
+            <td class="mono"><%= r.id %></td><td class="mono"><%= short_hash(r.stable_bundle_hash) %></td>
+            <td class="mono"><%= short_hash(r.candidate_bundle_hash) %></td><td class="num"><%= r.spec.percent %>%</td>
+            <td><%= at(r.started_at) %></td><td><%= at(r.decided_at) %></td><td><%= rollout_outcome(r) %></td>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+<% end %>
+
+<h2>Recent runs</h2>
+<%= render "ui/shared/runs_table", runs: runs %>

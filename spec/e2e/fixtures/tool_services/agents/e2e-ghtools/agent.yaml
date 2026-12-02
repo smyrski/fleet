@@ -1,0 +1,68 @@
+# The github tool service end to end (ADR-0011 §2): reads with a read-only installation
+# token, an approved comment with an approval-gated write credential, the repository pinned,
+# and the generic request allowlisted for branches only. The control plane's GitHub App
+# broker mints both tokens from the stack's fake GitHub API.
+# spec/e2e/github_tools_spec.rb copies this agent with a fresh name.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-ghtools
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent for the github tool service.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    mcp:
+      - ref: github
+        allow: [get_pr, pr_diff, get_file, list_issues, comment, request]
+        constraints:
+          "*": { repo: e2e-org/payments-api }
+          request: { allow: { "branches/*": [GET] } }
+        # Excepted from approval, request may only read (the server refuses its writes).
+        policy_exceptions: [request]
+        credentials:
+          read: [gh-ro]
+          write: [gh-rw]
+    builtins: [finish]
+
+  credentials:
+    # Covers web too: the pin, not the token, keeps the agent on payments-api.
+    - name: gh-ro
+      engine: github
+      repos: [e2e-org/payments-api, e2e-org/web]
+      permissions: { contents: write, pull_requests: read, issues: read }
+    - name: gh-rw
+      engine: github
+      repos: [e2e-org/payments-api]
+      permissions: { issues: write, pull_requests: write }
+      require_approval: true
+
+  approvals:
+    approvers: ["@fleet-platform"]
+    timeout: 10m
+    on_timeout: deny
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 6
+    max_tool_calls: 10
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

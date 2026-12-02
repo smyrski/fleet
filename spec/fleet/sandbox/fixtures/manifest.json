@@ -1,0 +1,43 @@
+{
+  "plan": {
+    "agent": { "team": "payments", "name": "k8s-alert-triage" },
+    "bundle_hash": "sha256:fixture",
+    "system_prompt": "You are a triage assistant.",
+    "model": { "primary": "anthropic/claude-sonnet-5-5" },
+    "tools": [
+      { "name": "scripts__crash_signature", "description": "Classify a container crash from its last log lines.",
+        "input_schema": { "type": "object", "properties": {} }, "source": "scripts", "server": "scripts",
+        "timeout_seconds": 5 },
+      { "name": "scripts__slow", "description": "Sleep for a while.", "input_schema": { "type": "object" },
+        "source": "scripts", "server": "scripts", "timeout_seconds": 1 },
+      { "name": "scripts__big", "description": "Big output.", "input_schema": { "type": "object" },
+        "source": "scripts", "server": "scripts", "max_output_bytes": 64 },
+      { "name": "scripts__boom", "description": "Always raises.", "input_schema": { "type": "object" },
+        "source": "scripts", "server": "scripts" },
+      { "name": "scripts__deploy_window", "description": "Return the deploy freeze status for a service.",
+        "input_schema": { "type": "object" }, "source": "scripts", "server": "scripts", "timeout_seconds": 10 },
+      { "name": "shell", "description": "Run a CLI command.", "input_schema": { "type": "object" }, "source": "shell",
+        "idempotent": false },
+      { "name": "loki__query", "description": "Query logs", "input_schema": { "type": "object" }, "source": "mcp",
+        "server": "loki", "pinned_arguments": { "tenant": "payments" } }
+    ],
+    "mcp_servers": [
+      { "name": "loki", "transport": "streamable", "url": "http://loki.test/mcp", "credentials": ["loki"],
+        "env": { "LOKI_TOKEN": "{{ credential.loki }}" } }
+    ],
+    "cli_policy": { "allow": ["^echo", "^sleep", "^kubectl get"], "require_approval": ["^kubectl rollout"],
+                    "deny": ["^rm"] },
+    "credentials": [
+      { "name": "kubernetes", "engine": "kubernetes", "role": "triage" },
+      { "name": "loki", "engine": "kv", "path": "secret/loki", "inject": { "LOKI_TOKEN": "token" } }
+    ],
+    "sandbox": { "image": "fleet/sandbox-base:dev" },
+    "budget": { "max_usd_micros": 5000000, "max_turns": 20, "max_tool_calls": 50, "max_wallclock_seconds": 3600 },
+    "flow_policy": { "enforcement": "observe", "principal": "trigger" }
+  },
+  "scripts": [
+    { "name": "slow", "path": "scripts/crash_signature.py" },
+    { "name": "big", "path": "scripts/crash_signature.py" },
+    { "name": "boom", "path": "scripts/crash_signature.py" }
+  ]
+}

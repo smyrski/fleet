@@ -1,0 +1,37 @@
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-compact
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent for compaction; enough turns to fold some and keep four.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    scripts:
+      - path: scripts/echo.rb
+    builtins: [finish]
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 12
+    max_tool_calls: 12
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

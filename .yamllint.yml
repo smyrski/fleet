@@ -1,0 +1,25 @@
+extends: default
+
+ignore: |
+  vendor/
+  sorbet/
+  coverage/
+  tmp/
+  .claude/
+  # Helm templates are Go templates, not YAML; the chart's values files and Chart.yaml are linted.
+  deploy/charts/*/templates/
+
+rules:
+  line-length:
+    max: 120
+    allow-non-breakable-inline-mappings: true
+  document-start: disable
+  truthy:
+    allowed-values: ["true", "false"]
+    check-keys: false
+  comments:
+    min-spaces-from-content: 1
+  braces:
+    max-spaces-inside: 1
+  brackets:
+    max-spaces-inside: 1

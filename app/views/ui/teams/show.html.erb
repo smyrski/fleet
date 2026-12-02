@@ -1,0 +1,60 @@
+<% content_for :title, "Team #{team}" %>
+<h1>Team <%= team %></h1>
+<div class="cards">
+  <div class="card"><div class="value"><%= usd(total.today_micros) %></div><div class="label">spend today</div></div>
+  <div class="card"><div class="value"><%= usd(total.month_micros) %></div><div class="label">spend this month</div></div>
+  <div class="card"><div class="value"><%= quotas.size %></div><div class="label">active agents</div></div>
+</div>
+<h2>Team quota</h2>
+<% if team_cap.nil? %>
+  <p class="empty">No team quota. Each agent is limited by its own quotas and the platform cap.</p>
+<% else %>
+  <div class="table-wrap">
+    <table class="team-quota">
+      <thead><tr><th>Window (UTC)</th><th class="num">Used (settled + reserved)</th><th>Team cap</th></tr></thead>
+      <tbody>
+        <tr><td>Today</td><td class="num"><%= usd(team_quota.today_micros) %></td><td><%= cap_use(team_quota.today_micros, team_cap.daily_usd_micros) %></td></tr>
+        <tr><td>This month</td><td class="num"><%= usd(team_quota.month_micros) %></td><td><%= cap_use(team_quota.month_micros, team_cap.monthly_usd_micros) %></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><%= critical_bypass_note(team_cap) %></p>
+<% end %>
+<h2>Refused triggers</h2>
+<% if refusals.empty? %>
+  <p class="empty">No refused triggers.</p>
+<% else %>
+  <div class="table-wrap">
+    <table class="refusals">
+      <thead><tr><th>Received</th><th>Agent</th><th>Source</th><th>Reason</th></tr></thead>
+      <tbody>
+        <% refusals.each do |refusal| %>
+          <tr><td><%= at(refusal.event.received_at) %></td><td><%= refusal.event.agent %></td><td><%= refusal.event.source %></td><td><%= refusal.reason %></td></tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+<% end %>
+<h2>By agent</h2>
+<% if agents.empty? %>
+  <p class="empty">No cost records this month.</p>
+<% else %>
+  <%= render "ui/shared/spend_by_agent", agents: agents, quotas: quotas %>
+<% end %>
+<h2>By model</h2>
+<% if models.empty? %>
+  <p class="empty">No per-model breakdown available.</p>
+<% else %>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Model</th><th class="num">Today</th><th class="num">This month</th></tr></thead>
+      <tbody>
+        <% models.each do |row| %>
+          <tr><td><%= row.key %></td><td class="num"><%= usd(row.today_micros) %></td><td class="num"><%= usd(row.month_micros) %></td></tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+<% end %>
+<h2>Recent runs</h2>
+<%= render "ui/shared/runs_table", runs: runs %>

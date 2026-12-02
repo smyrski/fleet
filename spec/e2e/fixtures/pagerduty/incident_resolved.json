@@ -1,0 +1,64 @@
+{
+  "event": {
+    "id": "01DEN2K7T0QW3R8N6CXV5B1Z9Y",
+    "event_type": "incident.resolved",
+    "resource_type": "incident",
+    "occurred_at": "2026-11-12T18:58:40.551Z",
+    "agent": {
+      "html_url": "https://acme.pagerduty.com/users/PTUXL6G",
+      "id": "PTUXL6G",
+      "self": "https://api.pagerduty.com/users/PTUXL6G",
+      "summary": "Dana Oncall",
+      "type": "user_reference"
+    },
+    "client": null,
+    "data": {
+      "id": "Q2HSEC0VK4XUN2",
+      "type": "incident",
+      "self": "https://api.pagerduty.com/incidents/Q2HSEC0VK4XUN2",
+      "html_url": "https://acme.pagerduty.com/incidents/Q2HSEC0VK4XUN2",
+      "number": 4211,
+      "status": "resolved",
+      "incident_key": "d3640fbd41094207a1c11e58e46b1662",
+      "created_at": "2026-11-12T18:45:21Z",
+      "title": "payments-api: 5xx rate above 5% for 10m",
+      "service": {
+        "html_url": "https://acme.pagerduty.com/services/PF9KMXH",
+        "id": "PF9KMXH",
+        "self": "https://api.pagerduty.com/services/PF9KMXH",
+        "summary": "Payments API",
+        "type": "service_reference"
+      },
+      "assignees": [],
+      "escalation_policy": {
+        "html_url": "https://acme.pagerduty.com/escalation_policies/PUS0KTE",
+        "id": "PUS0KTE",
+        "self": "https://api.pagerduty.com/escalation_policies/PUS0KTE",
+        "summary": "Payments Primary",
+        "type": "escalation_policy_reference"
+      },
+      "teams": [
+        {
+          "html_url": "https://acme.pagerduty.com/teams/PFCVPS0",
+          "id": "PFCVPS0",
+          "self": "https://api.pagerduty.com/teams/PFCVPS0",
+          "summary": "Payments",
+          "type": "team_reference"
+        }
+      ],
+      "priority": {
+        "html_url": "https://acme.pagerduty.com/account/incident_priorities",
+        "id": "PSO75BM",
+        "self": "https://api.pagerduty.com/priorities/PSO75BM",
+        "summary": "P1",
+        "type": "priority_reference"
+      },
+      "urgency": "high",
+      "conference_bridge": {
+        "conference_number": "+1 555-0100,,,,1234#",
+        "conference_url": "https://meet.acme.example/payments-war-room"
+      },
+      "resolve_reason": null
+    }
+  }
+}

@@ -1,0 +1,133 @@
+#!/bin/sh
+# Stand-in for the OpenAPPA CLI in specs (spec_helper points FLEET_APPA_BIN here). It
+# mimics the interface and output shape of `appa` v0.38.1 (appa-runtime/src/bin/appa.rs,
+# describe.rs, replay.rs) for the two subcommands `fleet validate` runs, without checking
+# any policy:
+#
+#   appa describe --config <file> [--adapter <name>] --check
+#     prints the describe header; exit 1 when the config file is missing, else 0
+#   appa replay --config <file> [--json] [-v] <path>...
+#     finds .appa files under each path; exit 2 when there are none or the config is
+#     missing, else prints one `ok` line per file and the summary, exit 0
+#   anything else: a clap-style usage error, exit 2
+#   either subcommand, when the config's `token_env` names an unset APPA_* variable: the
+#   config does not load (describe --check exit 1, replay exit 2), as in the real CLI
+#
+# Test hooks: each invocation's arguments are appended to $APPA_STUB_LOG when set, and
+# $APPA_STUB_FAIL=describe|replay makes that subcommand fail the way the real one does
+# (describe: an invalid config, exit 1; replay: a mismatched expectation, exit 1), and
+# $APPA_STUB_FAIL=replay-cannot-run makes replay report a step that could not run (exit 2).
+if [ -n "$APPA_STUB_LOG" ]; then
+  echo "$*" >> "$APPA_STUB_LOG"
+fi
+
+usage() {
+  echo "error: $1" >&2
+  echo "Usage: appa <COMMAND>" >&2
+  exit 2
+}
+
+command="$1"
+[ -n "$command" ] || usage "a subcommand is required"
+shift
+config=""
+check=0
+json=0
+paths=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --config) config="$2"; shift 2 ;;
+    --adapter) shift 2 ;;
+    --check) check=1; shift ;;
+    --json) json=1; shift ;;
+    -v|--verbose) shift ;;
+    -*) usage "unexpected argument '$1' found" ;;
+    *) paths="$paths $1"; shift ;;
+  esac
+done
+
+# Like the real CLI, a config whose `token_env` names an unset variable does not load.
+unset_token=""
+if [ -f "$config" ]; then
+  for name in $(sed -n 's/^[[:space:]]*token_env[[:space:]]*=[[:space:]]*"\(APPA_[A-Z0-9_]*\)".*/\1/p' "$config"); do
+    eval "value=\${$name:-}"
+    [ -n "$value" ] || unset_token="$name"
+  done
+fi
+unloadable="the authorities endpoint names $unset_token, which is not set"
+
+case "$command" in
+  describe)
+    [ -z "$paths" ] || usage "unexpected argument '${paths# }' found"
+    state="loadable"
+    [ -f "$config" ] || state="missing"
+    [ -n "$unset_token" ] && state="invalid"
+    [ "$APPA_STUB_FAIL" = "describe" ] && state="invalid"
+    echo "OpenAPPA world"
+    echo "Adapter: kagent"
+    echo "Config: $config ($state)"
+    [ -n "$unset_token" ] && echo "  configuration does not load: $unloadable"
+    if [ "$check" = 1 ] && [ "$state" != "loadable" ]; then
+      exit 1
+    fi
+    exit 0
+    ;;
+  replay)
+    [ -n "$paths" ] || usage "the following required arguments were not provided: <PATHS>..."
+    if [ ! -f "$config" ]; then
+      echo "appa replay: cannot read the config $config" >&2
+      exit 2
+    fi
+    if [ -n "$unset_token" ]; then
+      echo "appa replay: $unloadable" >&2
+      exit 2
+    fi
+    files=""
+    for path in $paths; do
+      if [ -f "$path" ]; then
+        files="$files $path"
+      else
+        files="$files $(find "$path" -type f -name '*.appa' 2>/dev/null | sort | tr '\n' ' ')"
+      fi
+    done
+    set -- $files
+    if [ $# -eq 0 ]; then
+      echo "no trace files: name a \`.appa\` file or a directory holding some" >&2
+      exit 2
+    fi
+    count=$#
+    if [ "$APPA_STUB_FAIL" = "replay-cannot-run" ]; then
+      echo "$1:1: stub: cannot run: the stub was told to refuse"
+      echo "FAIL  $1"
+      echo "$count file(s): 0 ok, 0 failed, $count could not run"
+      exit 2
+    fi
+    failed=0
+    for file in "$@"; do
+      if [ "$APPA_STUB_FAIL" = "replay" ]; then
+        failed=$((failed + 1))
+        if [ "$json" = 1 ]; then
+          echo "{\"file\":\"$file\",\"line\":1,\"tool\":\"stub\",\"check\":\"deny\",\"got\":\"allow\",\"offers\":[],\"taken\":null,\"answered_by\":null,\"rewritten\":null,\"outcome\":\"mismatch\",\"detail\":null}"
+        else
+          echo "$file:1: stub: got allow, want deny"
+          echo "FAIL  $file"
+        fi
+      elif [ "$json" = 0 ]; then
+        echo "ok    $file"
+      fi
+    done
+    ok=$((count - failed))
+    if [ "$json" = 1 ]; then
+      echo "{\"summary\":{\"ok\":$ok,\"failed\":$failed,\"cannot_run\":0}}"
+    else
+      noun="files"
+      [ "$count" = 1 ] && noun="file"
+      echo "$count $noun: $ok ok, $failed failed, 0 could not run"
+    fi
+    [ "$failed" = 0 ] || exit 1
+    exit 0
+    ;;
+  *)
+    usage "unrecognized subcommand '$command'"
+    ;;
+esac

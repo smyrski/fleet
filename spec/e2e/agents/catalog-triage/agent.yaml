@@ -1,0 +1,45 @@
+# spec/e2e/catalog_spec.rb: the stable version of the catalog's triage agent. v2
+# (agents/catalog-triage-v2) is deployed over it as a canary only a person decides.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: catalog-triage
+  team: catalog
+  owners: ["@catalog-oncall"]
+  description: Triage catalog alerts for the payments team.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: alertmanager
+      match:
+        labels:
+          namespace: catalog
+      dedupe_key: "{{ alert.fingerprint }}"
+    - type: api
+
+  tools:
+    builtins: [finish]
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 3
+    max_tool_calls: 3
+    max_wallclock: 10m
+
+  quotas:
+    daily_usd: 5.00
+
+  policy:
+    enforcement: observe

@@ -1,0 +1,51 @@
+# The examples/k8s-alert-triage credential shape on probe servers: two kv credentials,
+# loki-token declared first, and two catalog servers that each need a kv credential.
+# spec/e2e/credential_binding_spec.rb copies this repo with a fresh agent name and Vault paths.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-credbind
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent for catalog credential binding; two same-engine credentials.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    mcp:
+      - ref: lokiprobe
+        credentials: [loki-token]
+      - ref: notionprobe
+        credentials: [notion-token]
+    builtins: [finish]
+
+  credentials:
+    - name: loki-token
+      engine: kv
+      path: secret/fleet/e2e/e2e-credbind/loki
+    - name: notion-token
+      engine: kv
+      path: secret/fleet/e2e/e2e-credbind/notion
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 4
+    max_tool_calls: 4
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

@@ -1,0 +1,69 @@
+# Every run starts untrusted (ADR-0012), whatever its trigger
+# (spec/e2e/untrusted_start_spec.rb). The spec copies this repo, gives the agent a fresh
+# name, points `queue` at a fresh ElasticMQ queue and the catalog server at its probe, and
+# with FLEET_E2E_APPA=1 makes both agents enforce, so the shared runtime blocks the deploy
+# instead of the workflow.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-untrusted
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent whose runs start untrusted from every trigger source.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: queue
+      queue: http://127.0.0.1:9324/000000000000/e2e-untrusted
+      dedupe_key: "{{ message.order_id }}"
+      visibility_timeout: 20s
+    - type: api
+    - type: alertmanager
+      dedupe_key: "{{ alert.fingerprint }}"
+    - type: pagerduty
+      event_types: [incident.triggered]
+
+  tools:
+    mcp:
+      - ref: appaprobe
+        allow: [fetch, deploy]
+        # The YAML approval default for write tools stays out of the way: only taint asks.
+        policy_exceptions: [deploy]
+    builtins: [finish]
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 8
+    max_tool_calls: 8
+    max_wallclock: 10m
+
+  subagents:
+    enabled: true
+    max_depth: 1
+    allowed: [e2e-untrusted-child]
+
+  approvals:
+    approvers: ["U_APPROVER"]
+    timeout: 10m
+    on_timeout: deny
+
+  output:
+    slack:
+      channel: "#e2e-untrusted"
+
+  policy:
+    enforcement: observe
+    sanitizers: [redact-secrets]
+    authorities: [fleet-approval]

@@ -1,0 +1,56 @@
+# The parent of e2e-orphan-child (spec/e2e/orphans_spec.rb). It holds the same database
+# credential, since a child's plan is the intersection of the two, and waits on the child.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-orphan-parent
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent whose subagent the spec abandons by terminating it.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    # The read-only user goes to the script, which the sandbox leases at the call (the shell
+    # holds no credentials, ADR-0011).
+    scripts:
+      - path: scripts/psql.rb
+        credentials: [pg-ro]
+    builtins: [finish]
+
+  credentials:
+    - name: pg-ro
+      engine: database
+      role: e2e-psql-ro
+      target: postgres://127.0.0.1:5432/source?sslmode=disable
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 2.00
+    max_turns: 4
+    max_tool_calls: 4
+    max_wallclock: 10m
+
+  subagents:
+    enabled: true
+    max_depth: 1
+    max_concurrent: 1
+    max_total: 1
+    allowed: [e2e-orphan-child]
+    budget_share: 0.4
+
+  policy:
+    enforcement: observe

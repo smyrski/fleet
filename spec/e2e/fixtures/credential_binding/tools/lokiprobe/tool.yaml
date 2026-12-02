@@ -1,0 +1,23 @@
+# A stand-in for the platform loki server (spec/e2e/credential_binding_spec.rb). The spec
+# copies this repo and points `url` at a probe MCP server in the spec process, which
+# records the bearer token each request carries.
+apiVersion: fleet/v1
+kind: Tool
+metadata:
+  name: lokiprobe
+  owners: ["@fleet-platform"]
+  description: Reports which credential the sandbox sent to the loki server.
+spec:
+  transport: streamable
+  url: http://127.0.0.1:9/lokiprobe
+  credentials:
+    - engine: kv
+      inject: LOKI_TOKEN
+  tools:
+    whoami:
+      risk: read
+      timeout: 30s
+      description: Return the server's name.
+      input_schema: { type: object, properties: {}, additionalProperties: false }
+  contracts:
+    whoami: { delta: {}, requires: {}, effects: [] }

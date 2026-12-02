@@ -1,0 +1,66 @@
+# An engineer asks about a restart spike on checkout. The agent checks what is firing and
+# the restart counts over the last hours through the prometheus tool service (the namespace
+# matcher pinned by the agent, never chosen by the model), sees the restarts stopped after
+# one pod's spike, and finishes with a recommendation to watch rather than act.
+description: Restart spike is diagnosed from Prometheus metrics and alerts
+
+trigger:
+  source: api
+  payload:
+    text: "checkout restarted a lot in the last few hours, is it still happening?"
+
+model:
+  - text: "Workload: payments/checkout. Checking alerts and restart counts."
+    tool_calls:
+      - name: prometheus__alerts
+        arguments: {}
+      - name: prometheus__query_range
+        arguments:
+          query: >-
+            sum by (pod) (increase(kube_pod_container_status_restarts_total{namespace="payments",
+            pod=~"checkout-.*"}[10m]))
+          start: "6h"
+          step: "30m"
+  - tool_calls:
+      - name: finish
+        arguments:
+          status: succeeded
+          summary: >-
+            Workload: payments/checkout. Symptom: 9 restarts on checkout-7d9f8c6b5-p9r2m between
+            09:00 and 10:00 UTC, none since; no alert firing for checkout. Likely cause: a
+            transient crash loop that recovered. Recommendation: no action; watch the restart
+            count.
+          actions_taken:
+            - "prometheus__alerts"
+            - 'prometheus__query_range restarts {namespace="payments", pod=~"checkout-.*"}'
+
+tools:
+  - tool: prometheus__alerts
+    arguments: { matcher: 'namespace="payments"' }
+    result: |
+      alerts: 1 pending
+      pending since 2026-11-13T11:58:00Z  CheckoutLatencyHigh  severity=warning  {namespace="payments"}  value=1.2e+00
+  - tool: prometheus__query_range
+    arguments: { matcher: 'namespace="payments"' }
+    # the tool's output, verbatim
+    # yamllint disable rule:line-length
+    result: |
+      matrix: 2 series, 13 points from 2026-11-13T06:00:00Z to 2026-11-13T12:00:00Z every 1800s (point i is at start + i*1800s; - is no sample)
+      [1] {pod="checkout-7d9f8c6b5-p9r2m"}
+          0 0 0 0 0 0 4 5 0 0 0 0 0
+      [2] {pod="checkout-7d9f8c6b5-x2k4q"}
+          0 0 0 0 0 0 0 0 0 0 0 0 0
+
+    # yamllint enable rule:line-length
+expect:
+  status: succeeded
+  tools_called: [prometheus__alerts, prometheus__query_range]
+  calls:
+    # The matcher is pinned by the agent's constraints, not chosen by the model.
+    - tool: prometheus__query_range
+      arguments: { matcher: 'namespace="payments"', start: "6h" }
+    - tool: prometheus__alerts
+      arguments: { matcher: 'namespace="payments"' }
+  summary_includes: ["Workload: payments/checkout", "no action"]
+  max_turns: 2
+  max_cost_micros: 1000

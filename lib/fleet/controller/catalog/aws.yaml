@@ -1,0 +1,195 @@
+apiVersion: fleet/v1
+kind: Tool
+metadata:
+  name: aws
+  owners: ["@platform-sre"]
+  description: >-
+    AWS metrics, alarms, CloudTrail, AWS Health and resource state, one approved write (an
+    Auto Scaling group's desired capacity) and an allowlisted generic call, through the
+    platform aws server (lib/fleet/mcp/aws, ADR-0011 §2). It calls the AWS APIs directly with
+    the run's STS credentials from Vault's AWS engine; there is no aws CLI.
+spec:
+  # Served by the platform over streamable HTTP at <PLATFORM_MCP_BASE_URL>/aws. The regions
+  # it may call are the platform's (FLEET_AWS_REGIONS), narrowed by the agent's `region` pin
+  # and the credential's `region`.
+  credentials:
+    - engine: aws
+      inject: AWS
+  tools:
+    cloudwatch_metrics:
+      risk: read
+      timeout: 60s
+      max_output: 64KB
+      description: >-
+        CloudWatch metric data (GetMetricData) for one metric, or a metric math or SEARCH
+        expression, as "time value" rows per series, values as CloudWatch returned them. The
+        period is chosen for about 60 points, and widened so no series has more than 250.
+        `start` and `end` take a duration back from now (3h), an ISO 8601 time or Unix
+        seconds (default: the last hour).
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          namespace: { type: string, description: "e.g. AWS/EC2, AWS/ApplicationELB, AWS/RDS" }
+          metric_name: { type: string, description: "e.g. CPUUtilization, HTTPCode_Target_5XX_Count" }
+          dimensions:
+            type: object
+            additionalProperties: { type: string }
+            description: "Dimension name => value, e.g. {\"AutoScalingGroupName\": \"checkout\"}"
+          stat: { type: string, description: "Average (default), Sum, Minimum, Maximum, SampleCount, p99, ..." }
+          expression:
+            type: string
+            description: >-
+              Instead of a metric: a metric math or SEARCH expression, e.g.
+              SEARCH('{AWS/EC2,InstanceId} CPUUtilization', 'Average').
+          period: { type: integer, minimum: 1, description: "Seconds: 1, 5, 10, 30 or a multiple of 60." }
+          start: { type: string, description: "Start of the range (default 1h ago)." }
+          end: { type: string, description: "End of the range (default now)." }
+          region: { type: string, description: "AWS region (default: the agent's or the credential's)." }
+    cloudwatch_alarms:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        CloudWatch alarms in a state (default ALARM), metric and composite: state, name, what
+        it watches, its condition, since when, and the state reason.
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          state: { type: string, enum: [ALARM, OK, INSUFFICIENT_DATA, any] }
+          name_prefix: { type: string, description: "Only alarms whose name starts with this." }
+          limit: { type: integer, minimum: 1, maximum: 100, description: "Maximum alarms (default 50)." }
+          region: { type: string }
+    describe:
+      risk: read
+      timeout: 60s
+      max_output: 64KB
+      description: >-
+        Compact rows for resources of one kind in the region: ec2_instances (by `ids`, or all),
+        rds_instances (one id, or all), ecs_services (in `cluster`, by service names in `ids`
+        or all), autoscaling_groups (by names in `ids`, or all) and target_health (the targets
+        of one `target_group`, an ARN or a name). Resources outside the agent's pinned
+        resources are not shown.
+      input_schema:
+        type: object
+        required: [kind]
+        additionalProperties: false
+        properties:
+          kind: { type: string, enum: [ec2_instances, rds_instances, ecs_services, autoscaling_groups, target_health] }
+          ids:
+            type: array
+            items: { type: string }
+            description: "Instance ids, a DB identifier, service names or group names."
+          cluster: { type: string, description: "ECS cluster name or ARN (ecs_services)." }
+          target_group: { type: string, description: "Target group ARN or name (target_health)." }
+          limit: { type: integer, minimum: 1, maximum: 200, description: "Maximum rows (default 50)." }
+          region: { type: string }
+    cloudtrail_events:
+      risk: read
+      timeout: 60s
+      max_output: 64KB
+      description: >-
+        CloudTrail management events in the region (LookupEvents, last 90 days), newest first:
+        time, event, source, user, resources and error code. Narrow by one lookup `attribute`
+        and its `value` (e.g. EventName UpdateService, ResourceName checkout, Username
+        deploy-bot). Default: the last hour, 50 events.
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          attribute:
+            type: string
+            enum: [EventId, EventName, ReadOnly, Username, ResourceType, ResourceName, EventSource, AccessKeyId]
+          value: { type: string }
+          since: { type: string, description: "Start (default 1h ago): 30m, 6h, an ISO 8601 time." }
+          until: { type: string, description: "End (default now)." }
+          limit: { type: integer, minimum: 1, maximum: 200, description: "Maximum events (default 50)." }
+          region: { type: string }
+    health_events:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        AWS Health events affecting the account in the region and global services (open and
+        upcoming by default), or one event's description by `event_arn`. Needs a Business,
+        Enterprise On-Ramp or Enterprise Support plan; without one the tool says so.
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          status: { type: array, items: { type: string, enum: [open, upcoming, closed] } }
+          service: { type: string, description: "e.g. EC2, RDS, ELASTICLOADBALANCING" }
+          event_arn: { type: string, description: "One event's ARN, for its description." }
+          limit: { type: integer, minimum: 1, maximum: 100 }
+          region: { type: string }
+    set_desired_capacity:
+      risk: write
+      idempotent: true
+      timeout: 60s
+      description: >-
+        Set an Auto Scaling group's desired capacity to an absolute number within its min and
+        max (cooldowns not honored). Does nothing when the group already has it. Needs approval.
+      input_schema:
+        type: object
+        required: [name, desired_capacity]
+        additionalProperties: false
+        properties:
+          name: { type: string, description: "Auto Scaling group name." }
+          desired_capacity: { type: integer, minimum: 0, maximum: 10000 }
+          region: { type: string }
+    call:
+      risk: write
+      idempotent: false
+      timeout: 60s
+      max_output: 64KB
+      description: >-
+        Generic AWS API call for what the other tools do not cover: `operation` of `service`
+        with `params` (the API's member names, e.g. {"VolumeIds": ["vol-1"]}). Only operations
+        the agent allowlists (constraint `allow`) are accepted. Describe*, List* and Get*
+        operations are reads; anything else is a write and needs approval. Answers are YAML.
+      input_schema:
+        type: object
+        required: [service, operation]
+        additionalProperties: false
+        properties:
+          service:
+            type: string
+            enum: [cloudwatch, cloudtrail, ec2, rds, ecs, autoscaling, elasticloadbalancingv2, health]
+          operation: { type: string, description: "API operation name, e.g. DescribeVolumes." }
+          params:
+            type: object
+            description: "The operation's parameters. Timestamps take an ISO 8601 time or Unix seconds."
+          region: { type: string }
+  # What an agent may pin (design §9.2). `region`: a name pins every call to it; a list makes
+  # it an enum (the platform's FLEET_AWS_REGIONS and the credential's region narrow it too).
+  # `account`: the account(s) the bound credential must belong to (checked with STS
+  # GetCallerIdentity). `resources` (describe, set_desired_capacity, call):
+  # { arn_prefixes: [...], tags: { key: value } } a resource must match. `allow` (call only):
+  # service => operations, e.g. call: { allow: { ec2: [DescribeVolumes], ecs: [UpdateService] } }
+  constraints_schema:
+    region: { type: [string, array], items: { type: string } }
+    account: { type: [string, array], items: { type: string } }
+    resources:
+      type: object
+      properties:
+        arn_prefixes: { type: array, items: { type: string } }
+        tags: { type: object, additionalProperties: { type: string } }
+    allow: { type: object, additionalProperties: { type: array, items: { type: string } } }
+  # OpenAPPA contracts (design §9.6; shapes as verified against OpenAPPA v0.38.1, ADR-0008
+  # appendix). Metric labels, alarm reasons, CloudTrail records, Health text and resource tags
+  # are written by many people and systems, so every read lowers trust and narrows the
+  # audience to the organization. Writes mutate the account and need trusted data, so a
+  # person approves them even when an agent excepts one from the YAML approval default: every
+  # run starts untrusted (ADR-0012). `call` both reads and (allowlisted, approved) writes.
+  contracts:
+    cloudwatch_metrics: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    cloudwatch_alarms: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    describe: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    cloudtrail_events: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    health_events: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    set_desired_capacity: { delta: {}, requires: { trust: trusted }, effects: [mutate] }
+    call:
+      delta: { audience: [internal], trust: suspicious }
+      requires: {}
+      effects: [mutate]

@@ -1,0 +1,51 @@
+# Taint escalation where the OpenAPPA runtime does not enforce (an observing agent): the
+# workflow follows the run's trust from its contracts and asks a person for a write that
+# needs trusted data once the run read untrusted text (spec/e2e/taint_escalation_spec.rb).
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-taint
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent for taint escalation in observe mode; one probe catalog server.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    mcp:
+      - ref: taintprobe
+        # The YAML approval default for write tools stays out of the way: only taint asks.
+        policy_exceptions: [deploy]
+    builtins: [finish]
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 6
+    max_tool_calls: 6
+    max_wallclock: 10m
+
+  approvals:
+    approvers: ["U_APPROVER"]
+    timeout: 10m
+    on_timeout: deny
+
+  output:
+    slack:
+      channel: "#e2e-taint"
+
+  policy:
+    enforcement: observe

@@ -1,0 +1,14 @@
+# Turn 1 is held at the gate "first-turn" so the spec can resolve the alert while the run
+# is in flight; turn 2 only matches once the workflow has told the agent about the resolve.
+name: resolve-while-running
+responses:
+  - match:
+      contains: "Trigger source: grafana"
+    hold: first-turn
+    text: "Looking into it."
+    tool_calls:
+      - name: scripts__echo
+        arguments: { text: "grafana alert" }
+  - match:
+      contains: "The triggering alert has resolved"
+    text: "The alert resolved while I was checking; closing out."

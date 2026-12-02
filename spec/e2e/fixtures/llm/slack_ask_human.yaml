@@ -1,0 +1,13 @@
+# Turn 1: ask the human a question (posted in the run's Slack thread).
+# Turn 2: once the thread reply is in the conversation, answer and end.
+name: slack-ask-human
+responses:
+  - match:
+      contains: "Trigger source"
+    text: "I need to know which service."
+    tool_calls:
+      - name: ask_human
+        arguments: { question: "Which service should I check?" }
+  - match:
+      contains: "payments-api is the one"
+    text: "Checked payments-api as asked."

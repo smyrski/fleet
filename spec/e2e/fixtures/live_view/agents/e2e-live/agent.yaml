@@ -1,0 +1,47 @@
+# The live investigation view (spec/e2e/live_view_spec.rb): an investigation agent with a
+# script tool, report_findings and the investigation write-up. The spec builds it against
+# a copy of the platform catalog whose notion entry points at a probe MCP server in the
+# spec process (no Notion API, no credential), so the write-up's arguments can be read.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-live
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent for the live view; streams, reports findings, files a write-up.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    mcp:
+      - ref: notion
+        allow: [create_writeup]
+        constraints:
+          create_writeup: { template: investigation }
+        policy_exceptions: [create_writeup]
+    scripts:
+      - path: scripts/echo.rb
+    builtins: [report_findings, finish]
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 8
+    max_tool_calls: 10
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

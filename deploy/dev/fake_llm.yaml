@@ -1,0 +1,43 @@
+# The scripted model `bin/dev` runs with FLEET_DEV_LLM=fake (the default): the fake LLM
+# (docs/e2e.md "The fake LLM") loads it at start. Every response repeats, so each run of
+# the example agents goes the same way: one script tool call, then `finish`. Responses are
+# tried in order, so the follow-ups (matched on the latest tool result) come first.
+name: fleet-dev
+responses:
+  - match:
+      tool: scripts__greet
+    tool_calls:
+      - name: finish
+        arguments:
+          status: succeeded
+          summary: { from_tool_result: "(Hello, [^\"]+)" }
+    usage: { input_tokens: 220, output_tokens: 30, cache_read_tokens: 1800 }
+    repeat: true
+  - match:
+      tool: scripts__crash_signature
+    tool_calls:
+      - name: finish
+        arguments:
+          status: succeeded
+          summary: >-
+            Workload: payments/checkout. The crash signature is an out-of-memory kill. Recommend
+            raising the memory limit and streaming the price catalog. (Scripted by the fake LLM.)
+    usage: { input_tokens: 400, output_tokens: 80, cache_read_tokens: 4800 }
+    repeat: true
+  - match:
+      contains: "You are the hello agent"
+    text: "Greeting."
+    tool_calls:
+      - name: scripts__greet
+        arguments: { name: world }
+    usage: { input_tokens: 900, output_tokens: 25, cache_creation_tokens: 1800 }
+    repeat: true
+  - match:
+      contains: "SRE triage assistant for the payments team"
+    text: "Failing workload: payments/checkout. Classifying the crash first."
+    tool_calls:
+      - name: scripts__crash_signature
+        arguments:
+          logs: "fatal error: runtime: out of memory\ngoroutine 1 [running]: main.loadCatalog(0xc000120000)"
+    usage: { input_tokens: 5200, output_tokens: 120, cache_creation_tokens: 4800 }
+    repeat: true

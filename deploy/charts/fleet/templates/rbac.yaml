@@ -1,0 +1,46 @@
+{{- if .Values.rbac.create }}
+{{- /*
+What the control worker does in the sandbox namespace, and nothing else (it has no rights in
+its own namespace or cluster-wide). Derived from Fleet::Control::Sandbox::Kubectl as used by
+KubernetesBackend:
+  apply -f - (client-side)         get, create, patch    pods, secrets, serviceaccounts, networkpolicies
+  get <kinds> -l <selector> (reaper) list                pods, secrets, serviceaccounts, networkpolicies
+  delete <kind> <name> --wait=false delete               pods, secrets, serviceaccounts, networkpolicies
+  wait --for=condition=Ready pod/x  get, list, watch     pods
+  get pod x -o jsonpath (phase)     get                  pods
+No update, no deletecollection, no pods/log, pods/exec or pods/attach.
+*/ -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "fleet.fullname" . }}-control-sandboxes
+  namespace: {{ .Values.sandbox.namespace }}
+  labels:
+    {{- include "fleet.componentLabels" (dict "root" . "component" "control") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["secrets", "serviceaccounts"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "fleet.fullname" . }}-control-sandboxes
+  namespace: {{ .Values.sandbox.namespace }}
+  labels:
+    {{- include "fleet.componentLabels" (dict "root" . "component" "control") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "fleet.fullname" . }}-control-sandboxes
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.serviceAccounts.control.name }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

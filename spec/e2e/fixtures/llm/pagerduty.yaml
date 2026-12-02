@@ -1,0 +1,23 @@
+# PagerDuty-triggered runs (spec/e2e/pagerduty_trigger_spec.rb). Responses are tried in
+# order, and `contains` matches anywhere in the conversation, so the most specific comes
+# first:
+# - once the workflow has told the agent its incident resolved, the run closes out;
+# - an incident titled with HOLD-PD holds turn 1 at the `pd-first-turn` gate (after asking
+#   for an echo) so the spec can acknowledge and resolve it while the run is in flight;
+# - any other PagerDuty run answers at once.
+name: pagerduty
+responses:
+  - match:
+      contains: "The triggering PagerDuty incident has resolved"
+    text: "Incident acknowledged by Dana Oncall and resolved while I was checking; closing out."
+  - match:
+      contains: "HOLD-PD"
+    hold: pd-first-turn
+    text: "Looking into the incident."
+    tool_calls:
+      - name: scripts__echo
+        arguments: { text: "pagerduty incident" }
+  - match:
+      contains: "Trigger source: pagerduty"
+    repeat: true
+    text: "Triaged the PagerDuty incident. Nothing else to report."

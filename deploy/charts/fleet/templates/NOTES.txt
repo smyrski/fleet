@@ -1,0 +1,31 @@
+Fleet {{ .Chart.AppVersion }} is installed as release {{ .Release.Name }} in namespace {{ .Release.Namespace }}.
+
+Image: {{ include "fleet.image" . }}
+{{- if not .Values.image.digest }}
+  WARNING: the image is referenced by tag. Pin production installs with image.digest.
+{{- end }}
+
+Components
+  web      {{ .Values.components.web.replicas }} replica(s), Service {{ include "fleet.fullname" . }}-web:{{ .Values.components.web.service.port }} (gateway, UI, API, /mcp, Slack, authority)
+  brain    {{ .Values.components.brain.replicas }} replica(s), task queue "brain"
+  control  {{ .Values.components.control.replicas }} replica(s), task queue "control", sandboxes in namespace {{ .Values.sandbox.namespace }}
+{{- if .Values.migrations.enabled }}
+  Registry migrations ran as the pre-install/pre-upgrade Job {{ include "fleet.fullname" . }}-migrations.
+{{- end }}
+
+Temporal: {{ .Values.temporal.address }} (namespace {{ .Values.temporal.namespace }}{{ if .Values.temporal.tls.enabled }}, mTLS from Secret {{ .Values.temporal.tls.secretName }}{{ end }})
+Gateway URL handed to sandboxes: {{ include "fleet.gatewayUrl" . }}
+
+Secrets are read from existing Secrets only (default {{ .Values.secrets.existingSecret }}); the
+chart creates none. DATABASE_URL and SECRET_KEY_BASE are required keys:
+  kubectl -n {{ .Release.Namespace }} describe secret {{ .Values.secrets.existingSecret }}
+
+Health:
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "fleet.fullname" . }}-web 3000:{{ .Values.components.web.service.port }} &
+  curl -fsS http://127.0.0.1:3000/up
+{{- if not .Values.sandbox.platformEgress }}
+
+NOTE: sandbox.platformEgress is empty. Sandboxes need entries for the Temporal frontend, Vault,
+the gateway ({{ include "fleet.gatewayUrl" . }}) and the OTel collector, or they cannot reach them.
+{{- end }}

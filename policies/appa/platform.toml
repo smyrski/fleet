@@ -1,0 +1,79 @@
+# Platform-level OpenAPPA policy, copied into every generated agent appa.toml by
+# lib/fleet/controller/appa.rb. Verified against OpenAPPA v0.38.1 (commit 790a2de): the
+# [policy] keys are appa-policy/src/raw.rs `RawConfig` (deny_unknown_fields), [externals]
+# is appa-runtime/src/config.rs `RawExternals`. See the ADR-0008 appendix.
+#
+# Only `version`, `trust_chain` and `deployment` (with `starting_label`) are read from
+# [policy] here; tools,
+# sanitizers and authorities are added per agent. The generator also adds
+# `deployment.confined_results` (every tool: the sandbox can withhold any result), which
+# a `tool_output` sanitizer requires.
+
+[policy]
+version = 2
+# The upstream default chain, lowest first; stated so contracts can rely on the names.
+trust_chain = ["suspicious", "trusted"]
+
+[policy.deployment]
+# Every run starts untrusted (ADR-0012): its trigger payload (an alert, an incident, a
+# queue message, a database row, a Slack message, an API caller's input) is external
+# content, so the runtime's session starts at the bottom of the chain and a call whose
+# contract requires `trusted` needs the fleet-approval authority from the first turn.
+# The audience stays the upstream default. The controller reads the same rank into the
+# plan's TaintSpec#start, so the workflow (observe mode) and the runtime agree. Checked
+# against the v0.38.1 binary (ADR-0012).
+starting_label = { trust = "suspicious" }
+
+# Built-in sanitizers (appa-runtime/src/builtins.rs: redact-email, redact-secrets).
+# `permits` holds exactly one of `audience` or `trust`.
+[[policy.sanitizer]]
+name = "redact-secrets"
+on = ["tool_output"]
+hint = "Remove credentials, tokens, and private keys."
+
+[policy.sanitizer.permits]
+trust = { from = "suspicious", to = "trusted" }
+
+[[policy.sanitizer]]
+name = "redact-email"
+on = ["tool_output"]
+hint = "Remove email addresses and other direct identifiers."
+
+[policy.sanitizer.permits]
+audience = { from = ["internal"], to = ["public"] }
+
+# The Fleet approval flow as an authority: a person approves one specific call through
+# the Slack/CLI approval signal. It can waive the trust floor (a write after reading
+# untrusted text), let data leave the organization, and give any attention mark.
+[[policy.authority]]
+name = "fleet-approval"
+hint = "Ask the agent's approvers to confirm this exact action."
+
+[policy.authority.permits]
+trust_below = "trusted"
+audience_missing = ["public"]
+attention = ["*"]
+
+[externals]
+# Required, milliseconds, and the whole-request timeout of every `url` external. The
+# gateway answers an authority consult at once (a person's wait is a durable workflow
+# wait, design §9.6), so this only has to sit above the relay's own budget
+# (Fleet::AppaIdentity::RELAY_TIMEOUT_SECONDS, 20) and below
+# Fleet::AppaIdentity::REMEDY_TIMEOUT_SECONDS (60), which bounds the remedy tool.
+timeout_ms = 30000
+# Required: the largest external answer the runtime reads.
+max_body_bytes = 65536
+
+# The authority is the sandbox worker's relay on the run's own loopback
+# (Fleet::Sandbox::Appa::Relay, Fleet::AppaIdentity::RELAY_URL). Plain HTTP is allowed
+# only to loopback (config.rs `validated_url`). The binding has no `token_env`: the
+# runtime holds no credential, and the relay adds the run's bearer token when it forwards
+# the consult to the gateway's POST /appa/authority.
+[externals.authorities.fleet-approval]
+url = "http://127.0.0.1:18788/appa/authority"
+
+[externals.sanitizers.redact-secrets]
+builtin = "redact-secrets"
+
+[externals.sanitizers.redact-email]
+builtin = "redact-email"

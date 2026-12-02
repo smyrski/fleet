@@ -1,0 +1,47 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: checkout-7d9f8c6b5-x2k4q
+  namespace: payments
+  uid: 5b1e0c2a-8f4d-4c7e-9a3b-2d6f1e8c4a90
+  labels:
+    app: checkout
+    pod-template-hash: 7d9f8c6b5
+  ownerReferences:
+    - apiVersion: apps/v1
+      kind: ReplicaSet
+      name: checkout-7d9f8c6b5
+      controller: true
+spec:
+  nodeName: node-b
+  containers:
+    - name: checkout
+      image: registry.internal/payments/checkout:v2.14.0
+      resources:
+        requests: { cpu: 500m, memory: 1Gi }
+        limits: { memory: 2Gi }
+status:
+  phase: Running
+  containerStatuses:
+    - name: checkout
+      ready: false
+      restartCount: 7
+      state:
+        waiting: { reason: CrashLoopBackOff }
+      lastState:
+        terminated:
+          reason: OOMKilled
+          exitCode: 137
+          startedAt: "2026-10-31T13:55:40Z"
+          finishedAt: "2026-10-31T13:56:03Z"
+
+Owner chain:
+  Pod/checkout-7d9f8c6b5-x2k4q
+  ReplicaSet/checkout-7d9f8c6b5
+  Deployment/checkout
+
+Events:
+LAST SEEN  TYPE     REASON     OBJECT                        COUNT  MESSAGE
+4m         Normal   Pulled     pod/checkout-7d9f8c6b5-x2k4q  8      Container image "registry.internal/payments/checkout:v2.14.0" already present on machine
+4m         Normal   Started    pod/checkout-7d9f8c6b5-x2k4q  8      Started container checkout
+2m         Warning  BackOff    pod/checkout-7d9f8c6b5-x2k4q  31     Back-off restarting failed container checkout in pod checkout-7d9f8c6b5-x2k4q

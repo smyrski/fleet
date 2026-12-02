@@ -1,0 +1,33 @@
+<%# locals: runs (Array[RunRecord]), optional findings ({run_id => FindingsRecord}) for a findings column %>
+<% findings = local_assigns[:findings] %>
+<% if runs.empty? %>
+  <p class="empty">No runs.</p>
+<% else %>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Run</th><th>Agent</th><th>Status</th>
+          <th class="num">Turns</th><th class="num">Tool calls</th><th class="num">Spend</th>
+          <th>Started</th><th>Finished</th>
+          <% if findings %><th>Findings</th><% end %>
+        </tr>
+      </thead>
+      <tbody>
+        <% runs.each do |run| %>
+          <tr>
+            <td class="mono"><a href="<%= ui_run_path(run.run_id) %>"><%= run.run_id %></a></td>
+            <td><a href="<%= ui_agent_path(run.agent.team, run.agent.name) %>"><%= run.agent %></a></td>
+            <td><%= status_badge(run.status) %></td>
+            <td class="num"><%= run.turns %></td>
+            <td class="num"><%= run.tool_calls %></td>
+            <td class="num"><%= usd(run.spend_usd_micros) %></td>
+            <td><%= at(run.started_at) %></td>
+            <td><%= at(run.finished_at) %></td>
+            <% if findings %><td class="findings-cell"><%= findings_line(findings[run.run_id]) %></td><% end %>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+<% end %>

@@ -1,0 +1,108 @@
+plugins:
+  - rubocop-sorbet
+  - rubocop-rspec
+  - rubocop-rails
+
+AllCops:
+  TargetRubyVersion: 3.4
+  NewCops: enable
+  SuggestExtensions: false
+  Exclude:
+    - "vendor/**/*"
+    - "sorbet/**/*"
+    - "tmp/**/*"
+    - "db/schema.rb"
+    - "bin/rails"
+    - "bin/rake"
+    - "config.ru"
+    - "config/boot.rb"
+    - "config/environment.rb"
+    - "config/puma.rb"
+    - "config/environments/*.rb"
+    - "config/initializers/{assets,content_security_policy,filter_parameter_logging}.rb"
+    - "db/seeds.rb"
+    - ".claude/**/*"
+
+Sorbet/StrictSigil:
+  Enabled: true
+  Exclude:
+    - "spike/**/*"
+    - "spec/**/*"
+    - "config/**/*"
+    - "db/**/*"
+    - "Rakefile"
+    - "lib/tasks/**/*.rake"
+
+Style/Documentation:
+  Enabled: false
+Style/StringLiterals:
+  EnforcedStyle: double_quotes
+Metrics/MethodLength:
+  Max: 30
+Metrics/ClassLength:
+  Max: 200
+  Exclude:
+    - "spike/**/*"
+Metrics/ModuleLength:
+  Max: 200 # same budget as classes; schema hashes and validator check sets are modules
+Metrics/AbcSize:
+  Max: 30
+Metrics/CyclomaticComplexity:
+  Max: 12
+Metrics/PerceivedComplexity:
+  Max: 12
+Style/FormatStringToken:
+  Enabled: false
+RSpec/MultipleExpectations:
+  Enabled: false
+RSpec/ExampleLength:
+  Max: 30 # activity and manifest specs assert whole payloads in one example
+  Exclude:
+    - "spec/e2e/**/*" # one example follows one run end to end, webhook to ledger
+# End-to-end specs describe a flow through the running system, not a class; deploy specs
+# describe a rendered Helm chart.
+RSpec/DescribeClass:
+  Exclude:
+    - "spec/e2e/**/*"
+    - "spec/deploy/**/*"
+RSpec/MultipleMemoizedHelpers:
+  Max: 10 # specs with several typed doubles for Temporal, Vault, and backends
+RSpec/MultipleDescribes:
+  Enabled: false
+Metrics/BlockLength:
+  Exclude:
+    - "spec/**/*"
+    - "Rakefile"
+Layout/LineLength:
+  Max: 120
+Naming/MethodParameterName:
+  AllowedNames: [a, b, id, io, to]
+Lint/UnusedMethodArgument:
+  AllowUnusedKeywordArguments: true
+# Sorbet sigs need a named block parameter; anonymous `&` has no name to type.
+Naming/BlockForwarding:
+  Enabled: false
+Rails/Output:
+  Exclude:
+    - "lib/fleet/cli/**/*"
+    - "lib/fleet/control/local_runner.rb"
+    - "spike/**/*"
+Rails/Exit:
+  Exclude:
+    - "bin/**/*"
+    - "spike/**/*"
+# Rails cops only apply to the Rails parts of the tree. Domain code under lib/, bin/, sdk/
+# and spike/ runs in processes without ActiveSupport (CLI, sandbox), so cops that rewrite
+# plain Ruby into ActiveSupport methods must never touch it.
+Rails:
+  Exclude:
+    - "lib/**/*"
+    - "bin/**/*"
+    - "sdk/**/*"
+    - "spike/**/*"
+    - "spec/fleet/**/*"
+    - "spec/deploy/**/*"
+    - "spec/support/**/*"
+    - "spec/e2e/support/**/*" # runs before the e2e suite boots Rails
+Rails/Delegate:
+  Enabled: false # Sorbet sigs need real method definitions

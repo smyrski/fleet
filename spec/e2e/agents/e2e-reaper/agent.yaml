@@ -1,0 +1,42 @@
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-reaper
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: >-
+    The e2e-echo agent with a daily quota that fits one max_usd reservation, so an
+    orphaned pending run blocks the next trigger until the reaper releases it.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    scripts:
+      - path: scripts/echo.rb
+    builtins: [finish]
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 6
+    max_tool_calls: 6
+    max_wallclock: 10m
+  quotas:
+    daily_usd: 1.50
+    monthly_usd: 100
+
+  policy:
+    enforcement: observe

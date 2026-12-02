@@ -1,0 +1,63 @@
+# The prometheus tool service end to end (ADR-0011 §2), and Loki's discovery tools: the agent
+# reads metrics, alerts, scrape health and series through the `prometheus` mount, with the
+# tenant and a namespace matcher pinned, and lists Loki label names and streams.
+# spec/e2e/prometheus_tool_service_spec.rb copies this agent with a fresh name and points the
+# credentials' paths at secrets it writes to dev Vault.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-prom
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent for the prometheus tool service and Loki labels and series.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    mcp:
+      - ref: prometheus
+        allow: [query, query_range, alerts, rules, targets, series]
+        constraints:
+          "*": { tenant: e2e-prom, matcher: 'namespace="payments"' }
+        credentials: [prom-token]
+      - ref: loki
+        allow: [labels, series]
+        constraints:
+          "*": { tenant: e2e-prom }
+        credentials: [loki-token]
+    cli:
+      commands: [echo]
+      policy:
+        allow: ["^echo "]
+    builtins: [finish]
+
+  credentials:
+    - name: prom-token
+      engine: kv
+      path: secret/fleet/e2e/e2e-prom/prometheus
+    - name: loki-token
+      engine: kv
+      path: secret/fleet/e2e/e2e-prom/loki
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 16
+    max_tool_calls: 16
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

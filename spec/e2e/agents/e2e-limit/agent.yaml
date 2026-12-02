@@ -1,0 +1,44 @@
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-limit
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: Alertmanager and API triggers with concurrency.max_parallel 1, below the gateway-wide limit.
+
+# spec/e2e/trigger_limits_spec.rb copies this directory under a fresh name, so runs held
+# by an earlier example on a kept stack never count toward this one's limit.
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: alertmanager
+      dedupe_key: "{{ alert.fingerprint }}"
+      on_resolve: signal
+      concurrency:
+        max_parallel: 1
+    - type: api
+      concurrency:
+        max_parallel: 1
+
+  tools:
+    builtins: [finish]
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 4
+    max_tool_calls: 4
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

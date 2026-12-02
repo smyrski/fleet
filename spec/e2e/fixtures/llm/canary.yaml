@@ -1,0 +1,17 @@
+# spec/e2e/canary_rollout_spec.rb: each version of e2e-canary carries a marker in its
+# instructions, so one shared script answers every run by version. Stable and the healthy
+# candidate answer with text at once (the run succeeds); the failing candidate gets a
+# provider 400, which fails its run.
+name: canary
+responses:
+  - match: { contains: "CANARY-STABLE-V1" }
+    text: "Stable v1 checked the trigger. Nothing to report."
+    usage: { input_tokens: 200, output_tokens: 20 }
+    repeat: true
+  - match: { contains: "CANARY-GOOD-V2" }
+    text: "Candidate v2 checked the trigger. Nothing to report."
+    usage: { input_tokens: 200, output_tokens: 20 }
+    repeat: true
+  - match: { contains: "CANARY-BAD-V2" }
+    error: { status: 400, type: invalid_request_error, message: "candidate v2 sends a malformed request" }
+    repeat: true

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <title><%= content_for?(:title) ? "#{yield(:title)} · Fleet" : "Fleet" %></title>
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="application-name" content="Fleet">
+    <%= csrf_meta_tags %>
+    <%= csp_meta_tag %>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml">
+    <%= stylesheet_link_tag "ui" %>
+    <%= javascript_importmap_tags %>
+  </head>
+  <body class="ui">
+    <header class="topbar">
+      <a class="brand" href="<%= ui_root_path %>">Fleet</a>
+      <nav>
+        <a href="<%= ui_runs_path %>">Runs</a>
+        <a href="<%= ui_approvals_path %>">Approvals</a>
+        <a href="<%= ui_agents_path %>">Agents</a>
+        <a href="<%= ui_spend_path %>">Spend</a>
+      </nav>
+      <% if current_user %>
+        <span class="user" title="signed in via <%= current_user.via %>"><%= current_user.id %></span>
+      <% end %>
+    </header>
+    <main>
+      <% if flash[:notice] %><p class="flash notice"><%= flash[:notice] %></p><% end %>
+      <% if flash[:alert] %><p class="flash alert"><%= flash[:alert] %></p><% end %>
+      <%= yield %>
+    </main>
+  </body>
+</html>

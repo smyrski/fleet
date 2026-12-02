@@ -1,0 +1,76 @@
+# The aws tool service against the Floci AWS emulator (FLEET_E2E_AWS_EMULATOR=1): every read
+# tool, the approved set_desired_capacity, and the generic call allowlisted for reads across
+# services and two writes (EC2 RunInstances, ECS RegisterTaskDefinition), which need approval.
+# `describe` is pinned to resources tagged team=payments. Dev Vault's AWS engine assumes both
+# roles at the emulator's STS. spec/e2e/aws_emulator_spec.rb copies this agent with a fresh name.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-aws-emulator
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent for the aws tool service against an AWS emulator.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    mcp:
+      - ref: aws
+        allow: [cloudwatch_metrics, cloudwatch_alarms, cloudtrail_events, describe, set_desired_capacity, call]
+        constraints:
+          "*": { region: us-east-1, account: "111122223333" }
+          describe: { resources: { tags: { team: payments } } }
+          call:
+            allow:
+              ec2: [RunInstances, "Describe*"]
+              ecs: [RegisterTaskDefinition, "Describe*", "List*"]
+              cloudwatch: ["Get*"]
+              autoscaling: ["Describe*"]
+              elasticloadbalancingv2: ["Describe*"]
+              rds: ["Describe*"]
+              health: [DescribeEvents]
+        credentials:
+          read: [aws-ro]
+          write: [aws-rw]
+    builtins: [finish]
+
+  credentials:
+    - name: aws-ro
+      engine: aws
+      role: e2e-awsemu-ro
+      region: us-east-1
+      ttl: 15m
+    - name: aws-rw
+      engine: aws
+      role: e2e-awsemu-rw
+      region: us-east-1
+      ttl: 15m
+      require_approval: true
+
+  approvals:
+    approvers: ["@fleet-platform"]
+    timeout: 10m
+    on_timeout: deny
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 8
+    max_tool_calls: 20
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

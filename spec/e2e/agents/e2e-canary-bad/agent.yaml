@@ -1,0 +1,40 @@
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-canary
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: Candidate whose model calls fail; the canary rolls it back.
+  rollout: canary
+  canary:
+    percent: 50
+    duration: 0s
+    min_runs: 2
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    builtins: [finish]
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 3
+    max_tool_calls: 3
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

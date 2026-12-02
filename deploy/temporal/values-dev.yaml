@@ -1,0 +1,12 @@
+server:
+  image:
+    tag: "1.28.0"                    # pin; bump deliberately
+  config:
+    numHistoryShards: 512
+    persistence:
+      default:
+        sql: { host: postgres.temporal.svc, tls: { enabled: false } }
+      visibility:
+        sql: { host: postgres.temporal.svc, tls: { enabled: false } }
+postgresql:
+  enabled: true                      # chart-bundled Postgres is fine for dev only

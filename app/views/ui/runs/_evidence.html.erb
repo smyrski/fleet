@@ -1,0 +1,7 @@
+<% unless evidence.blank? %>
+  <ul class="evidence">
+    <% evidence.each do |item| %>
+      <li><% if item["source"] %><span class="mono"><%= item["source"] %></span>: <% end %><%= item["detail"] %></li>
+    <% end %>
+  </ul>
+<% end %>

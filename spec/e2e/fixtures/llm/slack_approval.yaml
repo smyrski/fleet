@@ -1,0 +1,15 @@
+# Turn 1: run `echo approved-e2e` through the shell tool; the agent's CLI policy requires an
+# approval for every `echo`, so the run waits for the Slack button.
+# Turn 2: once the approved command's output is in the conversation, answer and end.
+name: slack-approval
+responses:
+  - match:
+      contains: "Trigger source"
+    text: "Running echo; it needs an approval."
+    tool_calls:
+      - name: shell
+        arguments: { command: "echo approved-e2e" }
+  - match:
+      tool: shell
+      tool_result: "approved-e2e"
+    text: "The approved echo printed approved-e2e."

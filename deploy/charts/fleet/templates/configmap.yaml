@@ -1,0 +1,27 @@
+{{- include "fleet.validate" . -}}
+# The platform values file (deploy/platform/values.yaml), rendered from the platform keys of
+# this release's values. The gateway and the control worker read it at boot
+# (FLEET_PLATFORM_VALUES).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "fleet.fullname" . }}-platform
+  labels:
+    {{- include "fleet.labels" . | nindent 4 }}
+data:
+  values.yaml: |
+    {{- toYaml (pick .Values "sandbox" "serviceAccounts" "control" "teams" "teams_default") | nindent 4 }}
+{{- range $component := list "web" "brain" "control" }}
+---
+# Non-secret environment of the {{ $component }} component.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "fleet.fullname" $ }}-{{ $component }}-env
+  labels:
+    {{- include "fleet.componentLabels" (dict "root" $ "component" $component) | nindent 4 }}
+data:
+  {{- range $name, $value := fromJson (include "fleet.componentEnv" (dict "root" $ "component" $component)) }}
+  {{ $name }}: {{ $value | quote }}
+  {{- end }}
+{{- end }}

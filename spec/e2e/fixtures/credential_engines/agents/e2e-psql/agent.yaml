@@ -1,0 +1,53 @@
+# The database engine end to end (design §10): the psql script is bound a read-only dynamic
+# user, leased by the sandbox from dev Vault's database secrets engine against source-db at
+# the call. spec/e2e/credential_engines_spec.rb copies this agent with a fresh name and
+# points `target` at this stack's source-db.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-psql
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent for database credentials; a read-only and a gated read-write user.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    scripts:
+      - path: scripts/psql.rb
+        credentials: [pg-ro]
+    builtins: [finish]
+
+  credentials:
+    - name: pg-ro
+      engine: database
+      role: e2e-psql-ro
+      target: postgres://127.0.0.1:5432/source?sslmode=disable
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 6
+    max_tool_calls: 6
+    max_wallclock: 10m
+
+  approvals:
+    approvers: ["@fleet-platform"]
+    timeout: 10m
+    on_timeout: deny
+
+  policy:
+    enforcement: observe

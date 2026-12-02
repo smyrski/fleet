@@ -1,0 +1,43 @@
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-queue-quota
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: Queue-triggered; its daily quota is below one run's max_usd, so every run is refused.
+
+# spec/e2e/queue_trigger_spec.rb copies this directory like e2e-queue. Every message is
+# refused for quota, left on the queue, and dead-lettered by the queue's redrive policy.
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: queue
+      queue: http://127.0.0.1:9324/000000000000/e2e-orders-quota
+      dedupe_key: "{{ message.order_id }}"
+      visibility_timeout: 20s
+
+  tools:
+    builtins: [finish]
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 4
+    max_tool_calls: 4
+    max_wallclock: 10m
+  quotas:
+    daily_usd: 0.50
+    monthly_usd: 10
+
+  policy:
+    enforcement: observe

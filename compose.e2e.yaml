@@ -1,0 +1,155 @@
+# End-to-end test services (docs/e2e.md). Run with podman, normally through `rake e2e`:
+#
+#   podman compose -p <project> -f compose.e2e.yaml up -d
+#
+# The harness passes a per-checkout project name (fleet-e2e-<hash of the checkout path>), so
+# several worktrees can run at once. Host ports are bound on 127.0.0.1; each defaults to an
+# ephemeral port picked by podman (an empty host port), so parallel checkouts never collide.
+# Set the FLEET_E2E_*_PORT variables to pin them. Containers keep no state: Postgres and
+# Temporal run on tmpfs / in memory and `rake e2e` removes them afterwards.
+
+name: ${FLEET_E2E_PROJECT:-fleet-e2e}
+
+services:
+  # Control-plane registry: the production engine.
+  postgres:
+    image: docker.io/library/postgres:17.6-alpine
+    environment:
+      POSTGRES_USER: fleet
+      POSTGRES_PASSWORD: fleet
+      POSTGRES_DB: fleet_e2e
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
+    tmpfs:
+      - /var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${FLEET_E2E_POSTGRES_PORT:-}:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "fleet", "-d", "fleet_e2e"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  # A separate source database for database triggers (design §7.1): what an agent's
+  # `type: database` trigger polls. Specs create their own tables in it.
+  source-db:
+    image: docker.io/library/postgres:17.6-alpine
+    environment:
+      POSTGRES_USER: source
+      POSTGRES_PASSWORD: source
+      POSTGRES_DB: source
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
+    tmpfs:
+      - /var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${FLEET_E2E_SOURCE_DB_PORT:-}:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "source", "-d", "source"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  # An SQS-compatible queue for queue triggers (design §7.5): ElasticMQ 1.7.1 (native
+  # build), pinned by its image index digest. In memory; specs create their own queues
+  # (and dead-letter queues) through the SQS API. The control worker's consumers reach it
+  # at the queue URLs the e2e agents name, http://127.0.0.1:<published port>/000000000000/<queue>.
+  sqs:
+    image: docker.io/softwaremill/elasticmq-native:1.7.1@sha256:e4580ab9ad1bd5cd37b4ba04911bc5ccc8cd2d9ab4de56ece65acee71c24e05c
+    ports:
+      - "127.0.0.1:${FLEET_E2E_SQS_PORT:-}:9324"
+
+  # Temporal dev server (in-memory). The UI is off; use `temporal workflow ...` against the
+  # published frontend port to inspect runs.
+  temporal:
+    image: docker.io/temporalio/temporal:1.9.1
+    command:
+      - server
+      - start-dev
+      - --ip
+      - 0.0.0.0
+      - --headless
+      - --log-level
+      - warn
+    ports:
+      - "127.0.0.1:${FLEET_E2E_TEMPORAL_PORT:-}:7233"
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "127.0.0.1:7233"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  # Scripted Anthropic / OpenAI-compatible provider (lib/fleet/testing/fake_llm). The code is
+  # mounted read-only from this checkout.
+  fake-llm:
+    image: localhost/fleet/e2e-fake-llm:1
+    build:
+      context: spec/e2e/fake_llm
+      dockerfile: Containerfile
+    environment:
+      FAKE_LLM_PORT: "8080"
+    volumes:
+      - ./lib:/app/lib:ro
+      - ./bin:/app/bin:ro
+    ports:
+      - "127.0.0.1:${FLEET_E2E_FAKE_LLM_PORT:-}:8080"
+
+  # Dev-mode Vault. The Phase 1 run path does not need it (runs without Vault get no
+  # credentials), so it only starts with `--profile vault` (FLEET_E2E_VAULT=1 in the
+  # harness). Root token: `root`.
+  vault:
+    image: docker.io/hashicorp/vault:1.20.4
+    profiles: ["vault"]
+    command: ["server", "-dev", "-dev-root-token-id=root", "-dev-listen-address=0.0.0.0:8200"]
+    cap_add: ["IPC_LOCK"]
+    ports:
+      - "127.0.0.1:${FLEET_E2E_VAULT_PORT:-}:8200"
+
+  # The real OpenAPPA runtime, v0.38.1 pinned by its image index digest (ADR-0008), only with
+  # `--profile appa` (FLEET_E2E_APPA=1). Every local sandbox's hook client talks to it. It
+  # loads one policy: the e2e-appa agent's generated appa.toml, which the harness writes
+  # before `up` and names in FLEET_E2E_APPA_CONFIG. Read-only root, state on tmpfs.
+  appa:
+    image: europe-west1-docker.pkg.dev/friendly-path-465518-r6/appa-public/appa-runtime:v0.38.1@sha256:6f41d54852b06a87c786ab4a81be9f63e9b5cd18980225a590f07e36f1eac53d
+    profiles: ["appa"]
+    command: ["runtime", "--adapter", "kagent", "--config", "/etc/fleet-appa/appa.toml",
+              "--db", "/var/lib/appa/appa.db", "--listen", "0.0.0.0:18787"]
+    read_only: true
+    tmpfs:
+      - /var/lib/appa:mode=1777
+      - /tmp
+    volumes:
+      - ${FLEET_E2E_APPA_CONFIG:-./policies/appa/platform.toml}:/etc/fleet-appa/appa.toml:ro
+    ports:
+      - "127.0.0.1:${FLEET_E2E_APPA_PORT:-}:18787"
+
+  # The runtime consults its authority at http://127.0.0.1:18788 (policies/appa/platform.toml).
+  # In a pod that is the sandbox worker's relay on the shared loopback; here the sandbox
+  # worker runs on the host, so this sidecar joins the runtime's network namespace and
+  # forwards that loopback port to the relay on the host (FLEET_E2E_APPA_RELAY_PORT).
+  appa-loopback:
+    image: docker.io/alpine/socat:1.8.0.3@sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e
+    profiles: ["appa"]
+    network_mode: "service:appa"
+    depends_on: [appa]
+    command: ["TCP-LISTEN:18788,bind=127.0.0.1,fork,reuseaddr",
+              "TCP:host.containers.internal:${FLEET_E2E_APPA_RELAY_PORT:-18788}"]
+
+  # Floci 2.3.0 (MIT, github.com/floci-io/floci), a local AWS emulator, pinned by its image
+  # index digest; only with `--profile aws-emulator` (FLEET_E2E_AWS_EMULATOR=1). The `aws` tool
+  # service runs against it in spec/e2e/aws_emulator_spec.rb, and dev Vault's AWS engine
+  # assumes roles at its STS (http://aws-emulator:4566 on this network). In memory; EC2, ECS
+  # and RDS in mock mode, so it needs no container socket and launches nothing. Any keys work.
+  aws-emulator:
+    image: docker.io/floci/floci:2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9
+    profiles: ["aws-emulator"]
+    environment:
+      FLOCI_STORAGE_MODE: memory
+      FLOCI_DEFAULT_REGION: us-east-1
+      FLOCI_SERVICES_EC2_MOCK: "true"
+      FLOCI_SERVICES_ECS_MOCK: "true"
+      FLOCI_SERVICES_RDS_MOCK: "true"
+      FLOCI_SERVICES_UI_ENABLED: "false"
+    read_only: true
+    tmpfs:
+      - /tmp
+    ports:
+      - "127.0.0.1:${FLEET_E2E_AWS_EMULATOR_PORT:-}:4566"

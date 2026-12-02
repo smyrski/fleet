@@ -1,0 +1,54 @@
+# Platform tool services end to end (ADR-0011): the agent queries the `loki` tool service,
+# whose kv credential the mount leases with the run's tool token, then prints what the shell
+# can see of the sandbox's secrets. spec/e2e/tool_services_spec.rb copies this agent with a
+# fresh name and points the credential's path at a secret it writes to dev Vault.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-toolsvc
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent for platform tool services; Loki through the mount, a credential-free shell.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    mcp:
+      - ref: loki
+        allow: [query]
+        constraints:
+          query: { tenant: e2e-toolsvc }
+        credentials: [loki-token]
+    cli:
+      commands: [echo]
+      policy:
+        allow: ["^echo "]
+    builtins: [finish]
+
+  credentials:
+    - name: loki-token
+      engine: kv
+      path: secret/fleet/e2e/e2e-toolsvc/loki
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 6
+    max_tool_calls: 6
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

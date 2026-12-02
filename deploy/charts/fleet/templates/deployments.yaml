@@ -1,0 +1,152 @@
+{{- range $component := list "web" "brain" "control" }}
+{{- $c := index $.Values.components $component }}
+{{- $usesPlatformValues := has $component (list "web" "control") }}
+{{- $env := include "fleet.componentEnv" (dict "root" $ "component" $component) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "fleet.fullname" $ }}-{{ $component }}
+  labels:
+    {{- include "fleet.componentLabels" (dict "root" $ "component" $component) | nindent 4 }}
+spec:
+  replicas: {{ $c.replicas }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- include "fleet.selectorLabels" (dict "root" $ "component" $component) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fleet.selectorLabels" (dict "root" $ "component" $component) | nindent 8 }}
+        {{- with $c.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        # Roll the pods when their environment or the platform values change.
+        checksum/env: {{ $env | sha256sum }}
+        {{- if $usesPlatformValues }}
+        checksum/platform: {{ toYaml (pick $.Values "sandbox" "serviceAccounts" "control" "teams" "teams_default") | sha256sum }}
+        {{- end }}
+        {{- with $c.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "fleet.serviceAccountName" (dict "root" $ "component" $component) }}
+      # Only control calls the Kubernetes API (kubectl, in the sandbox namespace). IRSA's
+      # projected token is a volume of its own and does not need this.
+      automountServiceAccountToken: {{ eq $component "control" }}
+      terminationGracePeriodSeconds: {{ $c.terminationGracePeriodSeconds }}
+      {{- include "fleet.podSecurity" $ | nindent 6 }}
+      {{- include "fleet.topologySpread" (dict "root" $ "component" $component) | trim | nindent 6 }}
+      {{- with $c.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: {{ $component }}
+          image: {{ include "fleet.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          {{- with $c.command }}
+          command:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $c.args }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+          {{- if eq $component "web" }}
+            - name: http
+              containerPort: {{ $c.port }}
+              protocol: TCP
+          {{- else }}
+            - name: health
+              containerPort: {{ $c.healthPort }}
+              protocol: TCP
+          {{- end }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "fleet.fullname" $ }}-{{ $component }}-env
+          {{- $secretEnv := include "fleet.secretEnv" (dict "root" $ "component" $component) }}
+          {{- if or $secretEnv $c.extraEnv }}
+          env:
+            {{- with $secretEnv }}
+            {{- . | trim | nindent 12 }}
+            {{- end }}
+            {{- with $c.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          securityContext:
+            {{- toYaml $.Values.containerSecurityContext | nindent 12 }}
+          {{- range $probe := list "startupProbe" "livenessProbe" "readinessProbe" }}
+          {{- with (index $c $probe) }}
+          {{ $probe }}:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- end }}
+          resources:
+            {{- toYaml $c.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if $usesPlatformValues }}
+            - name: platform-values
+              mountPath: /etc/fleet/platform
+              readOnly: true
+            {{- end }}
+            {{- if $.Values.temporal.tls.enabled }}
+            - name: temporal-tls
+              mountPath: {{ include "fleet.temporalTlsDir" $ }}
+              readOnly: true
+            {{- end }}
+            {{- with $c.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: {{ $.Values.tmp.medium | quote }}
+            sizeLimit: {{ $c.tmpSizeLimit }}
+        {{- if $usesPlatformValues }}
+        - name: platform-values
+          configMap:
+            name: {{ include "fleet.fullname" $ }}-platform
+        {{- end }}
+        {{- if $.Values.temporal.tls.enabled }}
+        - name: temporal-tls
+          secret:
+            secretName: {{ $.Values.temporal.tls.secretName }}
+            defaultMode: 0440
+        {{- end }}
+        {{- with $c.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+{{- if $c.pdb.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "fleet.fullname" $ }}-{{ $component }}
+  labels:
+    {{- include "fleet.componentLabels" (dict "root" $ "component" $component) | nindent 4 }}
+spec:
+  {{- if hasKey $c.pdb "minAvailable" }}
+  minAvailable: {{ $c.pdb.minAvailable }}
+  {{- else }}
+  maxUnavailable: {{ $c.pdb.maxUnavailable | default 1 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "fleet.selectorLabels" (dict "root" $ "component" $component) | nindent 6 }}
+{{- end }}
+{{- end }}

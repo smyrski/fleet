@@ -1,0 +1,17 @@
+# spec/e2e/observability_spec.rb: the e2e-echo run whose trace the spec reads. Turn 1 calls
+# scripts__echo with a canary argument, turn 2 answers with another canary: neither may show
+# up in any span attribute. The usage is distinctive so the spec can find it on the chat span.
+name: observability
+responses:
+  - match:
+      contains: "otel-trigger-canary"
+    text: "Echoing otel-model-canary."
+    tool_calls:
+      - name: scripts__echo
+        arguments: { text: "otel-argument-canary" }
+    usage: { input_tokens: 1201, output_tokens: 41, cache_read_tokens: 0, cache_creation_tokens: 3001 }
+  - match:
+      tool: scripts__echo
+      tool_result: "OTEL-ARGUMENT-CANARY"
+    text: "Echo returned otel-answer-canary."
+    usage: { input_tokens: 151, output_tokens: 26, cache_read_tokens: 3001, cache_creation_tokens: 0 }

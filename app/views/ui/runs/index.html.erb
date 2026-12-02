@@ -1,0 +1,24 @@
+<% content_for :title, "Runs" %>
+<h1>Runs</h1>
+<form class="filters" method="get" action="<%= ui_runs_path %>">
+  <select name="team" aria-label="Team">
+    <option value="">All teams</option>
+    <% agents.map(&:team).uniq.each do |team| %>
+      <option value="<%= team %>" <%= "selected" if filters[:team] == team %>><%= team %></option>
+    <% end %>
+  </select>
+  <select name="agent" aria-label="Agent">
+    <option value="">All agents</option>
+    <% agents.map(&:name).uniq.each do |name| %>
+      <option value="<%= name %>" <%= "selected" if filters[:agent] == name %>><%= name %></option>
+    <% end %>
+  </select>
+  <select name="status" aria-label="Status">
+    <option value="">Any status</option>
+    <% statuses.each do |status| %>
+      <option value="<%= status %>" <%= "selected" if filters[:status] == status %>><%= status.tr("_", " ") %></option>
+    <% end %>
+  </select>
+  <button type="submit">Filter</button>
+</form>
+<%= render "ui/shared/runs_table", runs: runs, findings: findings %>

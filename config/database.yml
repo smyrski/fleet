@@ -1,0 +1,31 @@
+# SQLite for development and test; Postgres in production and in the end-to-end suite
+# (env `e2e`, docs/e2e.md) via DATABASE_URL (design §4). `bin/dev` runs development on
+# Postgres by setting DATABASE_URL, which wins over the SQLite settings below.
+default: &default
+  adapter: sqlite3
+  pool: <%= ENV.fetch("RAILS_MAX_THREADS") { 5 } %>
+  timeout: 5000
+
+development:
+  <<: *default
+  database: storage/development.sqlite3
+  # db/schema.rb is the SQLite dump: on Postgres, `db:prepare` migrates instead of loading
+  # it, and never rewrites it (an empty schema_dump turns the dump off).
+  schema_dump: <%= "schema.rb" unless ENV["DATABASE_URL"].to_s.start_with?("postgres") %>
+
+test:
+  <<: *default
+  database: storage/test.sqlite3
+
+# End-to-end suite (docs/e2e.md): the Postgres container from compose.e2e.yaml.
+e2e:
+  adapter: postgresql
+  encoding: unicode
+  pool: <%= ENV.fetch("RAILS_MAX_THREADS") { 5 } %>
+  url: <%= ENV["DATABASE_URL"] %>
+
+production:
+  adapter: postgresql
+  encoding: unicode
+  pool: <%= ENV.fetch("RAILS_MAX_THREADS") { 5 } %>
+  url: <%= ENV["DATABASE_URL"] %>

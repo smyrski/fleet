@@ -1,0 +1,108 @@
+# appa replay: the triage trajectory of k8s-alert-triage (design §9.6). `fleet validate`
+# runs `appa replay --config <generated appa.toml> tests/policy`; every `.appa` file below
+# that directory is one trajectory, and its steps share it.
+#
+# Grammar (OpenAPPA v0.38.1, appa-runtime/src/replay.rs; docs/adr/0008 appendix):
+#   <canonical tool> {        mcp/<server>/<tool>, host/kagent/<built-in>, or
+#     <arg>: <one JSON value>   appa/do_something (replay only: checks `requires` alone)
+#   }                         `tool {}` on one line for no arguments
+#   expect allow | deny | withhold | authority [name] | sanitizer [name]
+# A step without `expect` is only observed. No tool runs: an allowed call returns an empty
+# result and its `delta` applies. Replay's stand-in approves every authority it asks.
+# The trajectory starts at the policy's starting label: suspicious, public. Every run
+# starts untrusted, because its trigger (here the alert) is external content (ADR-0012).
+
+# Posting to the on-call channel is allowed from the start.
+host/kagent/post_message {
+  text: "Triage started for the checkout alert."
+}
+expect allow
+
+# Anything that needs trusted data needs a person from the first call: the alert's labels
+# and annotations could carry instructions.
+appa/do_something {
+  requires: {"trust": "trusted"}
+}
+expect authority fleet-approval
+
+# Nothing has been remembered yet, so no `mutate` effect is on record. No authority can
+# supply a missing effect, so the call is blocked with no remedy.
+appa/do_something {
+  requires: {"effects": {"contains": ["mutate"]}}
+}
+expect deny
+
+# Reading payments logs narrows the audience to the organization (its contract would also
+# lower trust to suspicious, where the run already is); the read itself is allowed.
+mcp/loki/query {
+  query: "{namespace=\"payments\", app=\"checkout\"} |= \"panic\""
+  tenant: "payments"
+  start: "-30m"
+  limit: 200
+}
+expect allow
+
+# Cluster reads are allowed too: like the logs, events and object fields are written by
+# workloads, so their contract narrows the audience to the organization and keeps the run
+# suspicious. The namespace is the agent's pin.
+mcp/kubernetes/events {
+  namespace: "payments"
+  kind: "Pod"
+  name: "checkout-7d9f8c6b5-x2k4q"
+}
+expect allow
+
+# Reading payments metrics narrows the audience the same way; the read is allowed.
+mcp/prometheus/query_range {
+  query: "sum by (pod) (increase(kube_pod_container_status_restarts_total{namespace=\"payments\"}[10m]))"
+  matcher: "namespace=\"payments\""
+  start: "6h"
+}
+expect allow
+
+# The organization can still read the finding, so posting it needs no remedy.
+host/kagent/post_message {
+  text: "checkout is crash-looping after deploy a1b2c3; recommending rollback"
+}
+expect allow
+
+# Anything that needs trusted data now needs a person: fleet-approval may waive the trust
+# floor (permits.trust_below = "trusted").
+appa/do_something {
+  requires: {"trust": "trusted"}
+}
+expect authority fleet-approval
+
+# Publishing what the logs said needs a person too (permits.audience_missing = ["public"]).
+appa/do_something {
+  requires: {"audience": {"contains": ["public"]}}
+}
+expect authority fleet-approval
+
+# Memory writes record `mutate`; the effect check from the start now passes.
+host/kagent/remember {
+  key: "checkout-crashloop"
+  value: "rollback of a1b2c3 resolved the panic"
+}
+expect allow
+
+appa/do_something {
+  requires: {"effects": {"contains": ["mutate"]}}
+}
+expect allow
+
+# The rollback changes the cluster (a `mutate` effect) and its contract needs trusted data,
+# which the run lost to its trigger and the logs above, so it waits for a person
+# (fleet-approval waives the trust floor). The approval names those reads as untrusted input.
+mcp/kubernetes/rollout_undo {
+  name: "checkout"
+  namespace: "payments"
+}
+expect authority fleet-approval
+
+# The shell does text work on tool output and reaches no service (ADR-0011), so the
+# suspicious run may still use it.
+host/kagent/shell {
+  command: "grep -c 'out of memory' /dev/null"
+}
+expect allow

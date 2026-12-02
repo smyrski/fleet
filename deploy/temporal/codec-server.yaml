@@ -1,0 +1,30 @@
+# Fleet payload codec server: decrypts history payloads for the Temporal UI after checking
+# the caller's OIDC token. Image is built from workers/codec (Phase 1). Placeholder manifest.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: fleet-codec-server, namespace: temporal }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: fleet-codec-server } }
+  template:
+    metadata: { labels: { app: fleet-codec-server } }
+    spec:
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: codec
+          image: ghcr.io/ORG/fleet-codec-server:dev
+          ports: [{ containerPort: 8080 }]
+          env:
+            - { name: FLEET_CODEC_KEY_VAULT_PATH, value: transit/keys/fleet-temporal-payloads }
+            - { name: FLEET_OIDC_ISSUER, value: https://sso.internal }
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: fleet-codec-server, namespace: temporal }
+spec:
+  selector: { app: fleet-codec-server }
+  ports: [{ port: 8080, targetPort: 8080 }]

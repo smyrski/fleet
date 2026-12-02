@@ -1,0 +1,10 @@
+--dir
+.
+--ignore=/vendor/
+--ignore=/tmp/
+--ignore=/spike/llm/
+--ignore=/.claude/
+--ignore=/db/
+--ignore=/config/
+--ignore=/storage/
+--ignore=/examples/

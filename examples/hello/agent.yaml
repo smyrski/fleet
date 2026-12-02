@@ -1,0 +1,44 @@
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: hello
+  team: demo
+  owners: ["@fleet-platform"]
+  description: Smallest useful agent; greets through a script tool. Started by the API or an SQS message.
+
+# The agent `bin/dev up` deploys next to k8s-alert-triage, so a local fleet has something
+# that runs with no credentials. bin/dev deploys a copy with `queue` pointed at the local
+# ElasticMQ port (FLEET_DEV_SQS_PORT); the URL below is the default.
+spec:
+  instructions: agent.md
+
+  model:
+    primary: default-fast
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+    - type: queue
+      queue: http://127.0.0.1:59324/000000000000/fleet-dev-hello
+      dedupe_key: "{{ message.id }}"
+      visibility_timeout: 30s
+
+  tools:
+    scripts:
+      - path: scripts/greet.rb
+    builtins: [finish]
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 0.50
+    max_turns: 6
+    max_tool_calls: 6
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

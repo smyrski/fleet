@@ -1,0 +1,69 @@
+# The kubernetes tool service end to end (ADR-0011 §2): reads with a read credential, an
+# approved rollout_undo with an approval-gated write credential, the namespace pinned, and
+# the generic request allowlisted for configmaps only. Dev Vault's kubernetes engine,
+# pointed at the stack's fake Kubernetes API, issues both service account tokens.
+# spec/e2e/tool_services_spec.rb copies this agent with a fresh name.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-kube
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent for the kubernetes tool service.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    mcp:
+      - ref: kubernetes
+        allow: [get, pod_status, events, rollout_undo, request]
+        constraints:
+          "*": { namespace: payments }
+          request: { allow: { configmaps: [get] } }
+        # Excepted from approval, request may only read (the server refuses its writes).
+        policy_exceptions: [request]
+        credentials:
+          read: [k8s-ro]
+          write: [k8s-rw]
+    builtins: [finish]
+
+  credentials:
+    - name: k8s-ro
+      engine: kubernetes
+      role: e2e-kube-ro
+      namespace: payments
+      ttl: 10m
+    - name: k8s-rw
+      engine: kubernetes
+      role: e2e-kube-rw
+      namespace: payments
+      ttl: 10m
+      require_approval: true
+
+  approvals:
+    approvers: ["@fleet-platform"]
+    timeout: 10m
+    on_timeout: deny
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 6
+    max_tool_calls: 10
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

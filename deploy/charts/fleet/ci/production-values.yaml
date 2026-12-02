@@ -1,0 +1,123 @@
+# A realistic production install, layered over deploy/platform/values.yaml:
+#
+#   helm template fleet deploy/charts/fleet -n fleet \
+#     -f deploy/platform/values.yaml -f deploy/charts/fleet/ci/production-values.yaml
+#
+# The specs (spec/deploy/fleet_chart_spec.rb) and kubeconform render this file. Every
+# account id, ARN, host and digest below is an example.
+
+# --- Per-cluster platform facts (normally in the cluster's copy of deploy/platform/values.yaml)
+sandbox:
+  runtimeClasses:
+    strong:
+      runtimeClassName: gvisor
+      family: gvisor
+      hypervisor: null
+  platformEgress:
+    - temporal-frontend.temporal.svc.cluster.local:7233
+    - vault.vault.svc.cluster.local:8200
+    - fleet-web.fleet.svc.cluster.local:80
+    - otel-collector.observability.svc.cluster.local:4318
+serviceAccounts:
+  brain:
+    name: fleet-brain
+    annotations:
+      eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/fleet-brain
+      eks.amazonaws.com/token-expiration: "86400"
+  control:
+    name: fleet-control
+    annotations:
+      eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/fleet-control
+teams:
+  payments:
+    daily_usd: 200
+    monthly_usd: 4000
+    cost_center: CC-4100
+    agents:
+      fraud-review: {cost_center: CC-4180}
+  search:
+    daily_usd: 50
+    critical_bypass: false
+teams_default:
+  daily_usd: 100
+
+# --- Chart settings
+image:
+  repository: ghcr.io/fleet/platform
+  digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+imagePullSecrets:
+  - name: ghcr-pull
+
+temporal:
+  address: temporal-frontend.temporal.svc.cluster.local:7233
+  namespace: fleet-prod
+  tls:
+    enabled: true
+    secretName: fleet-worker-client
+    serverName: temporal-frontend.temporal.svc.cluster.local
+
+otel:
+  endpoint: http://otel-collector.observability.svc.cluster.local:4318
+
+env:
+  shared:
+    LOG_LEVEL: info
+  web:
+    RAILS_MAX_THREADS: "5"
+    FLEET_PLATFORM_DAILY_USD: "2500"
+    FLEET_MAX_PARALLEL: "20"
+    FLEET_UI_AUTH: oidc
+    FLEET_UI_PLATFORM_GROUP: platform
+    VAULT_ADDR: https://vault.vault.svc.cluster.local:8200
+    FLEET_GITHUB_APP_ID: "123456"
+    FLEET_GITHUB_APP_KEY: secret/fleet/github-app
+    LOKI_URL: http://loki-gateway.observability.svc.cluster.local
+    LOKI_TENANT: fleet
+  brain:
+    AWS_REGION: us-east-1
+    AWS_ENDPOINT_URL_STS: https://sts.us-east-1.amazonaws.com
+  control:
+    VAULT_ADDR: https://vault.vault.svc.cluster.local:8200
+    FLEET_GITHUB_APP_ID: "123456"
+    AWS_REGION: us-east-1
+    FLEET_SIEM_URL: https://siem-collector.security.svc.cluster.local/fleet
+    FLEET_SIEM_CATEGORIES: approval,policy,credential,quota,admin,reaper,chargeback,run
+    FLEET_CHARGEBACK_URL: https://finance.example.com/api/chargeback
+    FLEET_CHARGEBACK_FORMAT: csv
+
+secrets:
+  existingSecret: fleet-platform
+  env:
+    # The registry URL comes from the database operator's Secret.
+    DATABASE_URL:
+      components: [web, brain, control, migrations]
+      secretName: fleet-registry-pg
+      key: uri
+      optional: false
+    # Vault Secrets Operator keeps control's periodic token here.
+    VAULT_TOKEN:
+      components: [web, control]
+      secretName: fleet-vault-token
+      key: token
+
+components:
+  web:
+    replicas: 3
+    resources:
+      requests: {cpu: 500m, memory: 768Mi}
+      limits: {memory: 1536Mi}
+    ingress:
+      enabled: true
+      className: nginx
+      annotations:
+        cert-manager.io/cluster-issuer: letsencrypt
+      hosts:
+        - host: fleet.example.com
+          paths: [{path: /, pathType: Prefix}]
+      tls:
+        - secretName: fleet-web-tls
+          hosts: [fleet.example.com]
+  brain:
+    replicas: 4
+  control:
+    replicas: 2

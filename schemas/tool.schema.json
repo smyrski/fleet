@@ -1,0 +1,188 @@
+{
+  "$schema": "http://json-schema.org/draft-06/schema#",
+  "$id": "https://fleet.dev/schemas/fleet-v1/tool.schema.json",
+  "title": "Fleet Tool catalog entry (fleet/v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "apiVersion",
+    "kind",
+    "metadata",
+    "spec"
+  ],
+  "properties": {
+    "apiVersion": {
+      "type": "string",
+      "enum": [
+        "fleet/v1"
+      ]
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "Tool"
+      ]
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+        },
+        "owners": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "description": {
+          "type": "string"
+        }
+      }
+    },
+    "spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tools"
+      ],
+      "properties": {
+        "transport": {
+          "type": "string",
+          "enum": [
+            "stdio",
+            "streamable"
+          ]
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https?://"
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "credentials": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "engine",
+              "inject"
+            ],
+            "properties": {
+              "engine": {
+                "type": "string",
+                "enum": [
+                  "kubernetes",
+                  "aws",
+                  "database",
+                  "kv",
+                  "github",
+                  "pki"
+                ]
+              },
+              "inject": {
+                "type": "string"
+              },
+              "optional": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "tools": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "risk"
+            ],
+            "properties": {
+              "risk": {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "write",
+                  "destructive"
+                ]
+              },
+              "idempotent": {
+                "type": "boolean"
+              },
+              "default_requires_approval": {
+                "type": "boolean"
+              },
+              "timeout": {
+                "type": "string",
+                "pattern": "^[0-9]+(s|m|h|d)?$"
+              },
+              "max_output": {
+                "type": "string",
+                "pattern": "^[0-9]+(B|KB|MB|GB|K|M|G|Ki|Mi|Gi)?$"
+              },
+              "description": {
+                "type": "string"
+              },
+              "input_schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "constraints_schema": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object"
+          }
+        },
+        "contracts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "delta": {
+                "type": "object"
+              },
+              "requires": {
+                "type": "object"
+              },
+              "effects": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "forwards": {
+                "type": "object"
+              },
+              "arguments": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

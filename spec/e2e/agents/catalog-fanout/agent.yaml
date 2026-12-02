@@ -1,0 +1,57 @@
+# spec/e2e/catalog_spec.rb: a catalog agent that is deployed but never run. It may spawn
+# catalog-triage, reads Loki with a kv credential (the page names it, never its path), and
+# enforces its OpenAPPA policy.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: catalog-fanout
+  team: catalog
+  owners: ["@catalog-oncall", "@platform-sre"]
+  description: Fans an incident out to catalog-triage and reads the logs itself.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: default-smart
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    mcp:
+      - ref: loki
+        allow: [query]
+        constraints:
+          query: { tenant: catalog }
+        credentials: [loki-token]
+    builtins: [finish]
+
+  credentials:
+    - name: loki-token
+      engine: kv
+      path: secret/fleet/e2e/catalog-fanout/loki
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 2.00
+    max_turns: 6
+    max_tool_calls: 8
+    max_wallclock: 10m
+
+  subagents:
+    enabled: true
+    max_depth: 1
+    max_concurrent: 2
+    max_total: 4
+    allowed: [catalog-triage]
+    budget_share: 0.25
+
+  policy:
+    enforcement: enforce

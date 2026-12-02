@@ -1,0 +1,28 @@
+# Build context for the images built from the repository root (podman reads this file;
+# .dockerignore is a symlink to it): deploy/images/platform/Containerfile and
+# sandbox/images/base/Containerfile. Both COPY explicit paths, so this only keeps the
+# context small and keeps local state and secrets out of it.
+.git
+.github
+.claude
+.bundle
+.env
+.env.*
+.DS_Store
+**/.DS_Store
+**/__pycache__
+**/*.pyc
+**/node_modules
+coverage
+log
+tmp
+storage/*.sqlite3*
+config/master.key
+config/credentials/*.key
+vendor/bundle
+sorbet
+spec
+spike
+docs
+examples
+compose.e2e.yaml

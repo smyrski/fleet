@@ -1,0 +1,25 @@
+# Anthropic, the first entry of default-cheap, is overloaded on every attempt; the router
+# falls back to triton/llama-3-3-70b-instruct on the OpenAI-compatible endpoint, which runs
+# the echo-then-answer conversation. Turn 2 reports a prefix-cache read, as vLLM would.
+name: routing-triton-fallback
+responses:
+  - match:
+      api: anthropic
+    error: { status: 529, type: overloaded_error, message: "Overloaded" }
+    repeat: true
+  - match:
+      api: openai
+      model: llama-3-3-70b-instruct
+      contains: "Trigger source"
+    text: "Checking."
+    tool_calls:
+      - name: scripts__echo
+        arguments: { text: "routed to triton" }
+    usage: { input_tokens: 1200, output_tokens: 40, cache_read_tokens: 0, cache_creation_tokens: 0 }
+  - match:
+      api: openai
+      model: llama-3-3-70b-instruct
+      tool: scripts__echo
+      tool_result: "ROUTED TO TRITON"
+    text: "Echo returned ROUTED TO TRITON."
+    usage: { input_tokens: 150, output_tokens: 25, cache_read_tokens: 1000, cache_creation_tokens: 0 }

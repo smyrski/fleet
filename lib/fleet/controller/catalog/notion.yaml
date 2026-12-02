@@ -1,0 +1,114 @@
+apiVersion: fleet/v1
+kind: Tool
+metadata:
+  name: notion
+  owners: ["@platform-sre"]
+  description: >-
+    Read and file write-ups in Notion through the platform notion server
+    (lib/fleet/mcp/notion/server.rb). Write-ups are created from platform templates.
+spec:
+  # Served by the platform over streamable HTTP at <PLATFORM_MCP_BASE_URL>/notion;
+  # `command` is the stdio fallback for local development.
+  command: ["fleet-mcp-notion"]
+  credentials:
+    - engine: kv
+      inject: NOTION_TOKEN
+  tools:
+    search:
+      risk: read
+      timeout: 30s
+      description: Search write-ups and pages the agent may read.
+      input_schema:
+        type: object
+        required: [query]
+        additionalProperties: false
+        properties:
+          query:
+            type: string
+            description: Free-text search over the configured write-up databases.
+          limit:
+            type: integer
+            minimum: 1
+            maximum: 50
+            description: Maximum number of results. Defaults to 10.
+    get_page:
+      risk: read
+      timeout: 30s
+      max_output: 1MB
+      description: Fetch a page's title and text.
+      input_schema:
+        type: object
+        required: [page_id]
+        additionalProperties: false
+        properties:
+          page_id:
+            type: string
+            description: Notion page id or URL.
+    create_writeup:
+      risk: write
+      idempotent: false
+      timeout: 60s
+      description: >-
+        File a write-up from a platform template. Supply `template` and `fields` matching
+        that template's schema; the server rejects a missing required section before
+        anything is written. For the investigation template, sections you reported with
+        report_findings (summary, impact, timeline, evidence, root_cause, follow_ups) may be
+        left out: the platform fills them from your latest findings.
+      input_schema:
+        type: object
+        required: [template, fields]
+        additionalProperties: false
+        properties:
+          template:
+            type: string
+            description: Name of a platform write-up template (for example incident, postmortem).
+          fields:
+            type: object
+            description: Section values keyed by the template's field names.
+    append_section:
+      risk: write
+      idempotent: false
+      timeout: 60s
+      description: Append a template section (text or bullet list) to an existing write-up page.
+      input_schema:
+        type: object
+        required: [page_id, template, section, content]
+        additionalProperties: false
+        properties:
+          page_id:
+            type: string
+          template:
+            type: string
+          section:
+            type: string
+            description: Section name from the template.
+          content:
+            oneOf:
+              - type: string
+              - type: array
+                items: { type: string }
+  constraints_schema:
+    template: { type: string }
+  # OpenAPPA contracts (design §9.6, §9.7; shapes verified against OpenAPPA v0.38.1,
+  # ADR-0008 appendix). Pages are human-written and may carry instructions, so reads lower
+  # trust and narrow the audience to the organization. Writes require that the run's data
+  # may reach the organization (`contains` is the only audience requirement upstream).
+  # Page- or database-level audiences ("@notion:page/$page_id") need an
+  # [externals.audience.notion] membership service, which the platform does not run yet.
+  contracts:
+    search:
+      delta: { audience: [internal], trust: suspicious }
+      requires: {}
+      effects: []
+    get_page:
+      delta: { audience: [internal], trust: suspicious }
+      requires: {}
+      effects: []
+    create_writeup:
+      delta: {}
+      requires: { audience: { contains: [internal] } }
+      effects: [mutate, egress]
+    append_section:
+      delta: {}
+      requires: { audience: { contains: [internal] } }
+      effects: [mutate, egress]

@@ -1,0 +1,150 @@
+# Base values for temporalio/temporal. Environment overlays in values-<env>.yaml.
+# VERIFY against the pinned chart version: key names below follow the chart's documented
+# layout as of 2026 but TLS/persistence keys have changed between releases.
+
+nameOverride: temporal
+fullnameOverride: temporal
+
+server:
+  enabled: true
+  image:
+    repository: temporalio/server
+    # tag pinned in values-<env>.yaml
+  replicaCount: 1
+  config:
+    logLevel: info
+    numHistoryShards: 512            # overridden per env; immutable after first install
+    persistence:
+      defaultStore: default
+      visibilityStore: visibility
+      default:
+        driver: sql
+        sql:
+          driver: postgres12
+          host: ""                   # per env
+          port: 5432
+          database: temporal
+          user: temporal
+          existingSecret: temporal-postgres   # key: password
+          maxConns: 20
+          maxConnLifetime: 1h
+          tls:
+            enabled: true
+      visibility:
+        driver: sql
+        sql:
+          driver: postgres12
+          host: ""
+          port: 5432
+          database: temporal_visibility
+          user: temporal
+          existingSecret: temporal-postgres
+          maxConns: 10
+          maxConnLifetime: 1h
+          tls:
+            enabled: true
+    tls:
+      internode:
+        server:
+          certFile: /etc/temporal/certs/internode/tls.crt
+          keyFile: /etc/temporal/certs/internode/tls.key
+          requireClientAuth: true
+          clientCaFiles:
+            - /etc/temporal/certs/ca/ca.crt
+        client:
+          serverName: temporal-internode
+          rootCaFiles:
+            - /etc/temporal/certs/ca/ca.crt
+      frontend:
+        server:
+          certFile: /etc/temporal/certs/frontend/tls.crt
+          keyFile: /etc/temporal/certs/frontend/tls.key
+          requireClientAuth: true
+          clientCaFiles:
+            - /etc/temporal/certs/ca/ca.crt
+        client:
+          serverName: temporal-frontend
+          rootCaFiles:
+            - /etc/temporal/certs/ca/ca.crt
+    authorization:
+      # Phase 0: default authorizer with mTLS identity only.
+      # Phase 1: custom claim mapper + authorizer restricting sandbox identities to their task queue.
+      jwtKeyProvider: {}
+      permissionsClaimName: permissions
+      authorizer: ""
+      claimMapper: ""
+  additionalVolumes:
+    - name: certs-internode
+      secret: { secretName: temporal-internode-tls }
+    - name: certs-frontend
+      secret: { secretName: temporal-frontend-tls }
+    - name: certs-ca
+      secret: { secretName: temporal-ca }
+  additionalVolumeMounts:
+    - { name: certs-internode, mountPath: /etc/temporal/certs/internode, readOnly: true }
+    - { name: certs-frontend, mountPath: /etc/temporal/certs/frontend, readOnly: true }
+    - { name: certs-ca, mountPath: /etc/temporal/certs/ca, readOnly: true }
+  frontend:
+    replicaCount: 1
+    service:
+      type: ClusterIP
+      port: 7233
+  history:
+    replicaCount: 1
+  matching:
+    replicaCount: 1
+  worker:
+    replicaCount: 1
+
+# Persistence is external Postgres (managed or operator-provisioned). Bundled stores off.
+cassandra:
+  enabled: false
+mysql:
+  enabled: false
+postgresql:
+  enabled: false
+elasticsearch:
+  enabled: false                     # SQL visibility; enable later if search volume demands
+
+schema:
+  createDatabase:
+    enabled: false
+  setup:
+    enabled: true
+  update:
+    enabled: true
+
+admintools:
+  enabled: true
+
+web:
+  enabled: true
+  replicaCount: 1
+  additionalEnv:
+    - name: TEMPORAL_CODEC_ENDPOINT
+      value: http://fleet-codec-server.temporal:8080
+    - name: TEMPORAL_CODEC_PASS_ACCESS_TOKEN
+      value: "true"
+    - name: TEMPORAL_TLS_ENABLE_HOST_VERIFICATION
+      value: "true"
+    - name: TEMPORAL_TLS_SERVER_NAME
+      value: temporal-frontend
+    - name: TEMPORAL_TLS_CERT
+      value: /etc/temporal/certs/ui/tls.crt
+    - name: TEMPORAL_TLS_KEY
+      value: /etc/temporal/certs/ui/tls.key
+    - name: TEMPORAL_TLS_CA
+      value: /etc/temporal/certs/ca/ca.crt
+  additionalVolumes:
+    - name: certs-ui
+      secret: { secretName: temporal-ui-client-tls }
+    - name: certs-ca
+      secret: { secretName: temporal-ca }
+  additionalVolumeMounts:
+    - { name: certs-ui, mountPath: /etc/temporal/certs/ui, readOnly: true }
+    - { name: certs-ca, mountPath: /etc/temporal/certs/ca, readOnly: true }
+
+prometheus:
+  enabled: false                     # scrape with the platform's existing Prometheus
+grafana:
+  enabled: false

@@ -1,0 +1,17 @@
+#!/usr/bin/env ruby
+# typed: strict
+# frozen_string_literal: true
+
+# Sandbox worker entrypoint: a Temporal worker on sandbox-<FLEET_RUN_ID> serving tool.invoke
+# and tool.read_more for one run. See Fleet::Sandbox::Worker for the environment it reads.
+
+$LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
+require "fleet/sandbox/worker"
+
+begin
+  config = Fleet::Sandbox::Worker::Config.from_env(ENV.to_h)
+  Fleet::Sandbox::Worker.new(config).run
+rescue Fleet::Sandbox::Worker::Error, Fleet::Sandbox::Bundle::Error, Fleet::Sandbox::Appa::Error => e
+  warn "fleet-sandbox: #{e.message}"
+  exit 1
+end

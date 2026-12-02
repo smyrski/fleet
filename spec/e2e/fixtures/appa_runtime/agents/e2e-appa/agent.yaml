@@ -1,0 +1,61 @@
+# Runs under the real OpenAPPA runtime in enforce mode (spec/e2e/appa_runtime_spec.rb,
+# FLEET_E2E_APPA=1). Its generated appa.toml is the policy the shared e2e runtime loads.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-appa
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent for the real OpenAPPA runtime; enforce mode, one probe catalog server.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    mcp:
+      - ref: appaprobe
+        # The YAML approval default for write tools stays out of the way: OpenAPPA decides.
+        policy_exceptions: [deploy, wipe]
+    builtins: [finish]
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 10
+    max_tool_calls: 10
+    max_wallclock: 10m
+
+  # spawn_subagent and await_subagents join the policy; the spawn needs a trusted label
+  # (policies/appa/contracts.yaml), so a parent that accepted fetch's narrowing cannot spawn.
+  subagents:
+    enabled: true
+    max_depth: 1
+    allowed: [e2e-appa-child]
+
+  # The approvals the gateway opens for the runtime's fleet-approval consults go to the
+  # output channel's thread, where U_APPROVER decides them.
+  approvals:
+    approvers: ["U_APPROVER"]
+    timeout: 10m
+    on_timeout: deny
+
+  output:
+    slack:
+      channel: "#e2e-appa"
+
+  policy:
+    enforcement: enforce
+    sanitizers: [redact-secrets]
+    authorities: [fleet-approval]

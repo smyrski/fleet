@@ -1,0 +1,230 @@
+apiVersion: fleet/v1
+kind: Tool
+metadata:
+  name: prometheus
+  owners: ["@platform-sre"]
+  description: >-
+    Read metrics, alerts, rules and scrape health from the platform Prometheus
+    (lib/fleet/mcp/prometheus.rb, design §9.2, ADR-0011 §2). Read only.
+spec:
+  # Served by the platform over streamable HTTP at <PLATFORM_MCP_BASE_URL>/prometheus;
+  # `command` is the stdio fallback for local development.
+  command: ["fleet-mcp-prometheus"]
+  # Optional: an agent may bind one kv credential (a secret with `token` for a bearer, or
+  # `username` and `password` for basic auth) or none, for a Prometheus without auth.
+  credentials:
+    - engine: kv
+      inject: PROMETHEUS_TOKEN
+      optional: true
+  tools:
+    query:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        Evaluate a PromQL expression at one instant (default now). Returns one row per series:
+        the value as Prometheus returned it, then the series' labels. Use it for current state:
+        error ratios, restarts, saturation. A PromQL error comes back with Prometheus' message.
+      input_schema:
+        type: object
+        required: [query]
+        additionalProperties: false
+        properties:
+          query:
+            type: string
+            description: >-
+              PromQL expression, e.g.
+              'sum by (pod) (rate(http_requests_total{namespace="payments",code=~"5.."}[5m]))'.
+          time:
+            type: string
+            description: >-
+              Evaluation time, RFC3339, unix seconds, "now", or a duration before now like "15m".
+              Defaults to now.
+          tenant:
+            type: string
+            description: Tenant (X-Scope-OrgID) for a Mimir, Thanos or Cortex query frontend.
+          matcher:
+            type: string
+            description: A label matcher every selector must carry, e.g. 'namespace="payments"'.
+    query_range:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        Evaluate a PromQL expression over a time range. Each series' labels are printed once,
+        then its values on the step grid ("-" where it has no sample). Without a step the
+        service picks one for about 60 points; a step that would give more than 250 points per
+        series is widened, and the output says so. Aggregate first (sum by, topk) when many
+        series match.
+      input_schema:
+        type: object
+        required: [query]
+        additionalProperties: false
+        properties:
+          query:
+            type: string
+            description: PromQL expression.
+          start:
+            type: string
+            description: Start of the range, RFC3339, unix seconds, or a duration before now like "6h". Defaults to 1h.
+          end:
+            type: string
+            description: End of the range, same formats. Defaults to now.
+          step:
+            type: string
+            description: Resolution, like "30s" or "5m", or seconds. Defaults to about 60 points over the range.
+          tenant:
+            type: string
+            description: Tenant (X-Scope-OrgID).
+          matcher:
+            type: string
+            description: A label matcher every selector must carry.
+    alerts:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        List the alerts firing now (or pending, or both), oldest first, with their labels,
+        value, summary and description.
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          state:
+            type: string
+            enum: [firing, pending, all]
+            description: Which alerts to list. Defaults to firing.
+          labels:
+            type: object
+            additionalProperties: { type: string }
+            description: "Exact label values the alerts must have, e.g. {\"severity\": \"critical\"}."
+          tenant:
+            type: string
+            description: Tenant (X-Scope-OrgID).
+          matcher:
+            type: string
+            description: A label matcher the alerts' labels must satisfy.
+    rules:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        List alerting and recording rules by group: name, expression, for-duration, state and
+        active alert count. Use it to find the expression behind an alert.
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          type:
+            type: string
+            enum: [alert, record]
+            description: Only alerting or only recording rules.
+          name:
+            type: string
+            description: Case-insensitive substring of a rule or group name.
+          tenant:
+            type: string
+            description: Tenant (X-Scope-OrgID).
+          matcher:
+            type: string
+            description: Keep rules whose expression carries this matcher or that have an alert with it.
+    targets:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        Scrape health: target counts per scrape pool, then the targets that are not up with their
+        last error (or the targets of the given health).
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          pool:
+            type: string
+            description: Scrape pool or job name.
+          health:
+            type: string
+            enum: [up, down, unknown, any]
+            description: Which targets to list. Defaults to every target that is not up.
+          tenant:
+            type: string
+            description: Tenant (X-Scope-OrgID).
+          matcher:
+            type: string
+            description: A label matcher the targets' labels must satisfy.
+    series:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        Discover what to query: the series matching selectors, the label names, or one label's
+        values, in a time range (default the last hour).
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          match:
+            type: array
+            items: { type: string }
+            description: >-
+              Series selectors, e.g. ['kube_pod_container_status_restarts_total{namespace="payments"}'].
+              Required for series.
+          what:
+            type: string
+            enum: [series, label_names, label_values]
+            description: What to list. Defaults to series.
+          label:
+            type: string
+            description: The label whose values to list, for label_values (e.g. "__name__" for metric names).
+          start:
+            type: string
+            description: Start of the range. Defaults to 1h.
+          end:
+            type: string
+            description: End of the range. Defaults to now.
+          limit:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            description: Maximum rows. Defaults to 100.
+          tenant:
+            type: string
+            description: Tenant (X-Scope-OrgID).
+          matcher:
+            type: string
+            description: A label matcher every selector must carry; also scopes label names and values.
+  # Agents may pin the tenant, and a matcher that every selector, alert, rule and target
+  # must carry (constraints: { "*": { matcher: 'namespace="payments"' } }). The service checks
+  # every selector of a query against the pinned matcher and refuses one without it; it
+  # narrows what the agent reads, it is not access control (design §9.2).
+  constraints_schema:
+    tenant: { type: string }
+    matcher: { type: string }
+  # OpenAPPA contracts (design §9.6). Label values, alert annotations and scrape errors are
+  # text that workloads and rule authors write, so every read lowers trust and narrows the
+  # audience to the organization, as the Loki reads do.
+  contracts:
+    query:
+      delta: { audience: [internal], trust: suspicious }
+      requires: {}
+      effects: []
+    query_range:
+      delta: { audience: [internal], trust: suspicious }
+      requires: {}
+      effects: []
+    alerts:
+      delta: { audience: [internal], trust: suspicious }
+      requires: {}
+      effects: []
+    rules:
+      delta: { audience: [internal], trust: suspicious }
+      requires: {}
+      effects: []
+    targets:
+      delta: { audience: [internal], trust: suspicious }
+      requires: {}
+      effects: []
+    series:
+      delta: { audience: [internal], trust: suspicious }
+      requires: {}
+      effects: []

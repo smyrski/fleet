@@ -1,0 +1,46 @@
+# A parent fans out to two subagents and synthesizes their answers (design §12).
+# Parent turn 1 (the first request of the run): start two e2e-sub-child runs without
+# waiting. Each child's conversation starts with its task, so the children are told apart
+# by the task markers. ALPHA answers at once; BETA runs an `echo` that needs an approval
+# (taken by the spec on the child run), then answers. Parent turn 2 awaits both; turn 3
+# finishes with what they found.
+name: subagents
+responses:
+  - match:
+      contains: "PARENT-FANOUT"
+    text: "Delegating to two subagents."
+    tool_calls:
+      - name: spawn_subagent
+        arguments: { agent: e2e-sub-child, task: "TASK-ALPHA: find the leak", wait: false }
+      - name: spawn_subagent
+        arguments: { agent: e2e-sub-child, task: "TASK-BETA: echo the fix", wait: false, budget_usd: 0.25 }
+  - match:
+      contains: "TASK-ALPHA"
+    tool_calls:
+      - name: finish
+        arguments: { status: succeeded, summary: "ALPHA found the leak in the cache" }
+  - match:
+      contains: "TASK-BETA"
+      tool: shell
+      tool_result: "beta-fixed"
+    tool_calls:
+      - name: finish
+        arguments: { status: succeeded, summary: "BETA echoed the fix", actions_taken: ["echo beta-fixed"] }
+  - match:
+      contains: "TASK-BETA"
+    text: "Echoing the fix; it needs an approval."
+    tool_calls:
+      - name: shell
+        arguments: { command: "echo beta-fixed" }
+  - match:
+      tool: spawn_subagent
+    text: "Waiting for both."
+    tool_calls:
+      - name: await_subagents
+        arguments: {}
+  - match:
+      tool: await_subagents
+      tool_result: "BETA echoed the fix"
+    tool_calls:
+      - name: finish
+        arguments: { status: succeeded, summary: "Leak found by ALPHA; fix echoed by BETA." }

@@ -1,0 +1,11 @@
+#!/usr/bin/env ruby
+# typed: strict
+# frozen_string_literal: true
+
+# Writes schemas/*.json from lib/fleet/schema. Run after changing a schema hash.
+$LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
+require "fileutils"
+require "fleet/schema"
+
+dir = ARGV.first || File.expand_path("../schemas", __dir__)
+Fleet::Schema::Export.write(dir).each { |path| puts "wrote #{path}" }

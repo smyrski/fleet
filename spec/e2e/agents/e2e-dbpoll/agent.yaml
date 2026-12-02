@@ -1,0 +1,58 @@
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-dbpoll
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: Started by a database trigger polling payment_retries in the e2e source database.
+
+# spec/e2e/database_trigger_spec.rb copies this directory, points `target` at the source-db
+# port of the running stack, and gives the agent a fresh name so a kept stack never reuses
+# a cursor. The interval is long on purpose: the spec runs the ticks itself.
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: database
+      credential: source-ro
+      target: postgres://127.0.0.1:5432/source?sslmode=disable
+      query: |
+        SELECT id, merchant_id, failed_at
+        FROM payment_retries
+        WHERE status = 'exhausted' AND failed_at > :cursor
+        ORDER BY failed_at
+        LIMIT 500
+      cursor: { column: failed_at, initial: "2026-01-01T00:00:00Z" }
+      interval: 24h
+      mode: per_row
+      dedupe_key: "{{ row.id }}"
+      concurrency:
+        max_parallel: 2
+
+  credentials:
+    - name: source-ro
+      engine: database
+      role: e2e-dbpoll-ro
+      ttl: 5m
+
+  tools:
+    builtins: [finish]
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 4
+    max_tool_calls: 4
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

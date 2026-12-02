@@ -1,0 +1,22 @@
+<% content_for :title, "Overview" %>
+<h1>Overview</h1>
+<div class="cards">
+  <a class="card" href="<%= ui_runs_path(status: "running") %>">
+    <div class="value"><%= running %></div>
+    <div class="label">active runs</div>
+  </a>
+  <a class="card" href="<%= ui_approvals_path %>">
+    <div class="value"><%= pending_approvals %></div>
+    <div class="label">pending approvals</div>
+  </a>
+  <a class="card" href="<%= ui_agents_path %>">
+    <div class="value"><%= active_agents %></div>
+    <div class="label">active agents</div>
+  </a>
+  <a class="card" href="<%= ui_spend_path %>">
+    <div class="value"><%= usd(spend_today) %></div>
+    <div class="label">spend today</div>
+  </a>
+</div>
+<h2>Recent runs</h2>
+<%= render "ui/shared/runs_table", runs: recent_runs %>

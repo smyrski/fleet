@@ -1,0 +1,22 @@
+<%# locals: agents (Array[Ui::SpendRow] keyed team/name), quotas (Hash[String, QuotaSpec] or nil) %>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Agent</th><th class="num">Today</th><th class="num">This month</th>
+        <% if quotas %><th>Monthly quota</th><% end %>
+      </tr>
+    </thead>
+    <tbody>
+      <% agents.each do |row| %>
+        <% team, name = row.key.split("/", 2) %>
+        <tr>
+          <td><a href="<%= ui_agent_path(team, name) %>"><%= row.key %></a></td>
+          <td class="num"><%= usd(row.today_micros) %></td>
+          <td class="num"><%= usd(row.month_micros) %></td>
+          <% if quotas %><td><%= quota_use(row.month_micros, quotas[row.key]) %></td><% end %>
+        </tr>
+      <% end %>
+    </tbody>
+  </table>
+</div>

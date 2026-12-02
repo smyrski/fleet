@@ -1,0 +1,35 @@
+<% request = approval.request %>
+<% content_for :title, "Approval #{request.id}" %>
+<h1 class="mono"><%= request.id %></h1>
+<dl class="meta">
+  <dt>Decision</dt><dd><%= decision_summary(approval) %></dd>
+  <dt>Call</dt><dd class="mono"><%= request.call.name %> <span title="<%= request.call.id %>">(<%= request.call.id %>)</span></dd>
+  <dt>Arguments</dt><dd><pre class="mono"><%= pretty_json(request.call.arguments) %></pre></dd>
+  <dt>Reason</dt><dd><%= request.reason %></dd>
+  <% unless request.tainted_by.empty? %>
+    <dt>Untrusted inputs</dt>
+    <dd><ul class="mono"><% request.tainted_by.each do |source| %><li><%= source %></li><% end %></ul></dd>
+  <% end %>
+  <dt>Credential</dt><dd><%= request.credential || "none" %></dd>
+  <dt>Run</dt><dd><a class="mono" href="<%= ui_run_path(request.run_id) %>"><%= request.run_id %></a>, turn <%= request.turn %></dd>
+  <dt>Approvers</dt><dd><%= request.approvers.empty? ? "anyone" : request.approvers.join(", ") %></dd>
+  <dt>Channel</dt><dd><%= request.channel || "—" %></dd>
+  <dt>Requested</dt><dd><%= at(approval.created_at) %></dd>
+  <dt>Expires</dt><dd><%= at(request.expires_at) %> (<%= time_left(request.expires_at) %>)</dd>
+</dl>
+<% if approval.decision.nil? && can_decide %>
+  <h2>Decide</h2>
+  <div class="actions">
+    <% { "approve" => "primary", "deny" => "danger" }.each do |decision, style| %>
+      <form method="post" action="<%= ui_approval_decision_path(request.id) %>">
+        <%= hidden_field_tag :authenticity_token, form_authenticity_token %>
+        <input type="hidden" name="decision" value="<%= decision %>">
+        <input type="text" name="note" placeholder="note (optional)" aria-label="Note">
+        <button type="submit" class="<%= style %>"><%= decision.capitalize %></button>
+      </form>
+    <% end %>
+  </div>
+<% end %>
+<% if approval.decision.nil? && !can_decide %>
+  <p class="empty">Only the listed approvers can decide this request.</p>
+<% end %>

@@ -1,0 +1,4 @@
+2026-10-31T13:55:41Z level=info msg="loading price catalog" items=2400000
+2026-10-31T13:55:58Z level=warn msg="heap usage high" used_mb=1890 limit_mb=2048
+2026-10-31T13:56:03Z level=error msg="fatal error: runtime: out of memory"
+2026-10-31T13:56:03Z level=error msg="goroutine 1 [running]: main.loadCatalog(0xc000120000)"

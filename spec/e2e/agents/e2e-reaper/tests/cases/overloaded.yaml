@@ -1,0 +1,12 @@
+# Used by spec/e2e/reaper_spec.rb, not as an ordinary test case: every model call answers
+# 529, so the run's workflow sits in llm.complete's retry backoff (about a minute) instead
+# of finishing, and the spec stops the `fleet test` process there to keep it running.
+description: the model is overloaded on every call, so the run never gets past its first turn
+
+trigger:
+  source: api
+  payload: { text: "overloaded" }
+
+model:
+  - error: { status: 529, type: overloaded_error, message: "e2e: overloaded" }
+    repeat: true

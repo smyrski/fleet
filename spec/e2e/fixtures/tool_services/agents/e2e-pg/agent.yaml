@@ -1,0 +1,64 @@
+# The postgres tool service end to end (ADR-0011 §2): reads with a Vault-leased read-only
+# database user, terminate_backend and execute with an approval-gated read-write user, the
+# target and schema pinned. Dev Vault's database engine, connected to the compose source-db,
+# issues both users. spec/e2e/postgres_tools_spec.rb copies this agent with a fresh name and
+# points the credentials' target (and the target pin) at source-db's published port.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-pg
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent for the postgres tool service.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    mcp:
+      - ref: postgres
+        allow: [query, explain, tables, describe_table, activity, locks, terminate_backend, execute]
+        constraints:
+          "*": { target: "127.0.0.1:5432/source", schema: public }
+        credentials:
+          read: [db-ro]
+          write: [db-rw]
+    builtins: [finish]
+
+  credentials:
+    - name: db-ro
+      engine: database
+      role: e2e-pg-ro
+      target: postgres://127.0.0.1:5432/source?sslmode=disable
+    - name: db-rw
+      engine: database
+      role: e2e-pg-rw
+      target: postgres://127.0.0.1:5432/source?sslmode=disable
+      require_approval: true
+
+  approvals:
+    approvers: ["@fleet-platform"]
+    timeout: 10m
+    on_timeout: deny
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 8
+    max_tool_calls: 16
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

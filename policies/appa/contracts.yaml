@@ -1,0 +1,94 @@
+# Platform-owned OpenAPPA contracts for the tools that are not catalog MCP servers: the
+# built-ins (design §9.5), `shell` (§9.3) and every tool of the per-agent `scripts` server
+# (§9.4). Same shape as a catalog entry's `contracts:` (§9.2) and reviewed like code.
+# lib/fleet/controller/appa.rb reads this file; a built-in without an entry here fails the
+# spec suite (spec/fleet/controller/appa_spec.rb), so a new built-in needs a contract.
+#
+# Every contract states `delta`, `requires` and `effects` explicitly. Shapes are
+# OpenAPPA v0.38.1's (appa-policy/src/raw.rs `RawTool`; ADR-0008 appendix):
+#   delta / forwards   { trust: <rank>, audience: [<entry>...] }
+#   requires           { trust: <rank>, audience: { contains: [...] },
+#                        effects: { contains: [...], excludes: [...] }, attention: [<mark>] }
+#   effects            free-form names recorded when the call succeeds
+# Audience entries are `public`, `internal`, `self`, `@group`, `@provider:selector` (needs
+# an [externals.audience] membership service) or a literal reader id. Trust ranks come
+# from `trust_chain` in platform.toml. `mutate` / `egress` are Fleet's own effect names;
+# `fleet validate` requires a write tool to record one of them.
+#
+# The conversation channel (`approvals.channel`, else `output.slack.channel`) is a Slack
+# channel of the organization, so the tools that post to it require that the run's data
+# may reach `internal`. A per-channel audience ("@slack:channel/$channel") needs a Slack
+# membership service the platform does not run yet.
+contracts:
+  # Command output is data from outside the platform (cluster state, API responses), and a
+  # command line can change things or reach the network, so both effects are recorded.
+  shell:
+    delta: { trust: suspicious }
+    requires: {}
+    effects: [mutate, egress]
+  # Script tools are deterministic, reviewed bundle code; they run under the same
+  # credential and egress rules as CLIs. A script that reads untrusted data should be
+  # promoted to a catalog server with its own contract.
+  scripts:
+    delta: {}
+    requires: {}
+    effects: []
+  # The three tools that put run content in front of the conversation channel's readers.
+  ask_human:
+    delta: {}
+    requires: { audience: { contains: [internal] } }
+    effects: [egress]
+  post_message:
+    delta: {}
+    requires: { audience: { contains: [internal] } }
+    effects: [egress]
+  finish:
+    delta: {}
+    requires: { audience: { contains: [internal] } }
+    effects: [egress]
+  # Skills are reviewed bundle content; read_more pages through a result whose delta was
+  # already applied when the original call returned.
+  load_skill:
+    delta: {}
+    requires: {}
+    effects: []
+  read_more:
+    delta: {}
+    requires: {}
+    effects: []
+  # Memory outlives the run, so a write is a mutation and a read may carry content an
+  # earlier, less trusted trajectory stored.
+  remember:
+    delta: {}
+    requires: {}
+    effects: [mutate]
+  recall:
+    delta: { trust: suspicious }
+    requires: {}
+    effects: []
+  # Findings are an internal sink: they are stored in the registry and shown on the run
+  # page to the same team that can read the transcript, and send nothing anywhere. Filing
+  # them in a write-up is notion create_writeup's own call, which carries the egress
+  # requirement. So, like the memory read/write pair minus persistence across runs, the
+  # call neither narrows nor requires anything.
+  report_findings:
+    delta: {}
+    requires: {}
+    effects: []
+  # The inheritance gate (§12, ADR-0008). The task carries the parent's context into a
+  # child whose own runtime session starts at the policy's starting label, so the spawn
+  # needs the parent to be no narrower than that. Every session starts untrusted
+  # (ADR-0012), the child's too, so trust needs no floor here; the parent's data must still
+  # fit for internal readers. The child's answer comes back as this call's tool_result
+  # (wait: true) or as await_subagents' (wait: false), so output sanitizers apply before
+  # the model reads it.
+  spawn_subagent:
+    delta: {}
+    requires: { audience: { contains: [internal] } }
+    effects: []
+  # Collects answers of children spawned through the gate above; their content is checked
+  # on this call's tool_result.
+  await_subagents:
+    delta: {}
+    requires: {}
+    effects: []

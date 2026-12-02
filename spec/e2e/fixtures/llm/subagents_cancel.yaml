@@ -1,0 +1,39 @@
+# A parent waits on two subagents that each wait on an approval; the spec cancels the
+# parent. The cancel reaches both children, whose approval waits end; each child gets its
+# final turn without tools and stops, the parent reads their answers and gets its own final
+# turn (design §12, §8.7).
+name: subagents-cancel
+responses:
+  - match:
+      contains: "PARENT-CANCEL"
+    tool_calls:
+      - name: spawn_subagent
+        arguments: { agent: e2e-sub-child, task: "TASK-GAMMA: echo one", wait: false }
+      - name: spawn_subagent
+        arguments: { agent: e2e-sub-child, task: "TASK-DELTA: echo two", wait: false }
+  - match:
+      contains: "TASK-GAMMA"
+      tool: shell
+    text: "GAMMA stopped before its echo."
+  - match:
+      contains: "TASK-GAMMA"
+    tool_calls:
+      - name: shell
+        arguments: { command: "echo gamma" }
+  - match:
+      contains: "TASK-DELTA"
+      tool: shell
+    text: "DELTA stopped before its echo."
+  - match:
+      contains: "TASK-DELTA"
+    tool_calls:
+      - name: shell
+        arguments: { command: "echo delta" }
+  - match:
+      tool: spawn_subagent
+    tool_calls:
+      - name: await_subagents
+        arguments: {}
+  - match:
+      tool: await_subagents
+    text: "Canceled; both subagents stopped."

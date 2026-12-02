@@ -1,0 +1,90 @@
+{{- if .Values.migrations.enabled }}
+{{- $m := .Values.migrations }}
+{{- /*
+Registry migrations before the new pods start (pre-install, pre-upgrade). Hooks run before
+the release's own objects exist, so the Job gets its environment inline (no ConfigMap) and a
+hook ServiceAccount created just before it. A failed migration fails the install or upgrade
+and leaves the running release untouched.
+*/ -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "fleet.fullname" . }}-migrations
+  labels:
+    {{- include "fleet.componentLabels" (dict "root" . "component" "migrations") | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "fleet.fullname" . }}-migrations
+  labels:
+    {{- include "fleet.componentLabels" (dict "root" . "component" "migrations") | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ $m.backoffLimit }}
+  activeDeadlineSeconds: {{ $m.activeDeadlineSeconds }}
+  ttlSecondsAfterFinished: {{ $m.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        {{- include "fleet.selectorLabels" (dict "root" . "component" "migrations") | nindent 8 }}
+      {{- with $m.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "fleet.fullname" . }}-migrations
+      automountServiceAccountToken: false
+      {{- include "fleet.podSecurity" . | nindent 6 }}
+      {{- with $m.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $m.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: migrations
+          image: {{ include "fleet.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with $m.command }}
+          command:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $m.args }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            - name: RAILS_ENV
+              value: {{ .Values.railsEnv | quote }}
+            {{- range $name, $value := $m.env }}
+            {{- if not (kindIs "invalid" $value) }}
+            - name: {{ $name }}
+              value: {{ $value | toString | quote }}
+            {{- end }}
+            {{- end }}
+            {{- include "fleet.secretEnv" (dict "root" . "component" "migrations") | trim | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          resources:
+            {{- toYaml $m.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: {{ .Values.tmp.medium | quote }}
+            sizeLimit: {{ $m.tmpSizeLimit }}
+{{- end }}

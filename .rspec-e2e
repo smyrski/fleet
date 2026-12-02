@@ -1,0 +1,3 @@
+--default-path spec/e2e
+--require e2e_helper
+--format documentation

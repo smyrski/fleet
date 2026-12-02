@@ -1,0 +1,43 @@
+# The probe catalog server of spec/e2e/untrusted_start_spec.rb (ADR-0012). It has the
+# same name and contracts as spec/e2e/fixtures/appa_runtime's, so with FLEET_E2E_APPA=1
+# the shared runtime's policy (generated from e2e-appa) governs these tools too:
+#   fetch   reads untrusted text: a read, needs no trust
+#   deploy  needs trusted data, so it needs a person from a run's first turn
+# The spec copies this repo and points `url` at a probe MCP server in the spec process.
+apiVersion: fleet/v1
+kind: Tool
+metadata:
+  name: appaprobe
+  owners: ["@fleet-platform"]
+  description: Probe tools for the runs-start-untrusted end-to-end spec.
+spec:
+  transport: streamable
+  url: http://127.0.0.1:9/appaprobe
+  tools:
+    fetch:
+      risk: read
+      timeout: 30s
+      description: Fetch a page of untrusted text.
+      input_schema:
+        type: object
+        properties: { url: { type: string } }
+        required: [url]
+        additionalProperties: false
+    deploy:
+      risk: write
+      timeout: 30s
+      description: Deploy a version.
+      input_schema:
+        type: object
+        properties: { version: { type: string } }
+        required: [version]
+        additionalProperties: false
+    wipe:
+      risk: write
+      timeout: 30s
+      description: Wipe the environment.
+      input_schema: { type: object, properties: {}, additionalProperties: false }
+  contracts:
+    fetch: { delta: { trust: suspicious }, requires: {}, effects: [] }
+    deploy: { delta: {}, requires: { trust: trusted }, effects: [mutate] }
+    wipe: { delta: {}, requires: { effects: { contains: [backup] } }, effects: [mutate] }

@@ -1,0 +1,20 @@
+{
+  "status": "firing",
+  "alerts": [
+    {
+      "fingerprint": "8f3c2a1b9d7e6f50",
+      "status": "firing",
+      "labels": {
+        "alertname": "KubePodCrashLooping",
+        "namespace": "payments",
+        "deployment": "checkout",
+        "container": "checkout",
+        "severity": "critical"
+      },
+      "annotations": {
+        "summary": "Pod payments/checkout-7d9f8c6b5-x2k4q is crash looping"
+      },
+      "startsAt": "2026-10-31T13:58:00Z"
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "event": {
+    "id": "01DEN2MB8C4R7T0V2X5Z9Q1W3E",
+    "event_type": "service.updated",
+    "resource_type": "service",
+    "occurred_at": "2026-11-12T19:02:00.000Z",
+    "agent": {
+      "html_url": "https://acme.pagerduty.com/users/PTUXL6G",
+      "id": "PTUXL6G",
+      "self": "https://api.pagerduty.com/users/PTUXL6G",
+      "summary": "Dana Oncall",
+      "type": "user_reference"
+    },
+    "client": null,
+    "data": {
+      "id": "PF9KMXH",
+      "type": "service",
+      "summary": "Payments API",
+      "self": "https://api.pagerduty.com/services/PF9KMXH",
+      "html_url": "https://acme.pagerduty.com/services/PF9KMXH",
+      "name": "Payments API",
+      "description": "Payments API",
+      "status": "active"
+    }
+  }
+}

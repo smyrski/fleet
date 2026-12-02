@@ -1,0 +1,18 @@
+# Turn 1: on the trigger, call scripts__echo (a cache write on the first call).
+# Turn 2: once the echo result is in the conversation, answer without tools (a cache read).
+# Fleet's brain always ends a request with a "Run context" trailer message, so match on
+# `contains` (anywhere in the conversation) or `tool_result`, not `last_message`.
+name: echo-then-answer
+responses:
+  - match:
+      contains: "Trigger source"
+    text: "Checking the alert."
+    tool_calls:
+      - name: scripts__echo
+        arguments: { text: "e2e alert" }
+    usage: { input_tokens: 1200, output_tokens: 40, cache_read_tokens: 0, cache_creation_tokens: 3000 }
+  - match:
+      tool: scripts__echo
+      tool_result: "E2E ALERT"
+    text: "Echo returned E2E ALERT. Nothing else to report."
+    usage: { input_tokens: 150, output_tokens: 25, cache_read_tokens: 3000, cache_creation_tokens: 0 }

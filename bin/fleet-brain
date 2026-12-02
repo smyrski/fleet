@@ -1,0 +1,23 @@
+#!/usr/bin/env ruby
+# typed: strict
+# frozen_string_literal: true
+
+# Boots the brain worker (task queue "brain"): AgentRunWorkflow plus the LLM, transcript,
+# memory, registry and cost activities. Configuration comes from the environment; see
+# Fleet::Brain::Worker.config_from_env. FLEET_BOOT_FILE may name a file to require first
+# (for example a Rails config/environment.rb that provides Fleet::Registry::ActiveRecordStore).
+
+$LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
+
+begin
+  require "dotenv/load"
+rescue LoadError
+  # dotenv is a development dependency; production reads real environment variables.
+end
+
+boot_file = ENV.fetch("FLEET_BOOT_FILE", nil)
+require boot_file if boot_file
+
+require "fleet/brain"
+
+Fleet::Brain::Worker.boot(env: ENV.to_h)

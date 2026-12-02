@@ -1,0 +1,71 @@
+# Platform model configuration (design §11.2, §11.4, §13). The brain worker's router and
+# `fleet validate` both read this file; set FLEET_MODEL_CONFIG to a path to replace it.
+#
+# aliases:   ordered `provider/model` entries (or other aliases). The router tries them in
+#            order on provider errors; the validator requires every entry to support tools.
+# providers: `kind: native` uses the RubyLLM provider of the same name; hosted models must be
+#            in the refreshed model registry. `kind: openai_compatible` is a self-hosted
+#            endpoint (Triton's OpenAI frontend, vLLM, TGI) at `base_url`; its models are
+#            declared here because no registry knows them. `base_url_env` and `api_key_env`
+#            name environment variables that override the URL and supply a key.
+#            `prompt_cache`: `breakpoints` sends Anthropic cache_control markers;
+#            `cache_points` sends Bedrock Converse cachePoint blocks to models the
+#            registry prices cache reads for (tools checkpoint for Claude only);
+#            `automatic` relies on the provider caching the stable prefix by itself;
+#            `none` means the provider does not cache. The request layout is the same.
+#            `stream` (default true): stream completions so the run page shows the text as
+#            the model writes it; usage and cache counts come from the stream's final event.
+#            Set false for an endpoint whose streaming is broken.
+# prices:    micro-USD per million tokens, keyed `provider/model`. Entries override the
+#            registry (negotiated rates) and price models the registry does not know.
+#            `cached_input` defaults to input/10 and `cache_creation` to input*5/4.
+#            An unpriced model costs zero.
+
+aliases:
+  default-smart: [anthropic/claude-sonnet-5-5, openai/gpt-5]
+  default-fast: [anthropic/claude-haiku-5-5, openai/gpt-5-mini]
+  default-cheap: [anthropic/claude-haiku-5-5, triton/llama-3-3-70b-instruct]
+  long-context: [anthropic/claude-sonnet-5-5, openai/gpt-4.1]
+
+providers:
+  anthropic:
+    kind: native
+    prompt_cache: breakpoints
+  openai:
+    kind: native
+    prompt_cache: automatic
+  gemini:
+    kind: native
+    prompt_cache: automatic
+  vertexai:
+    kind: native
+    prompt_cache: automatic
+  # Bedrock Converse takes cachePoint blocks, not cache_control (Providers::Bedrock).
+  bedrock:
+    kind: native
+    prompt_cache: cache_points
+  ollama:
+    kind: native
+    prompt_cache: none
+  triton:
+    kind: openai_compatible
+    base_url: http://triton.inference.svc.cluster.local:9000/v1
+    base_url_env: FLEET_TRITON_BASE_URL
+    # vLLM and TensorRT-LLM backends reuse a shared prefix when the server enables prefix
+    # caching (vLLM --enable-prefix-caching, TensorRT-LLM KV cache block reuse); see
+    # docs/design.md §11.4 for what the inference team configures.
+    prompt_cache: automatic
+    models:
+      llama-3-3-70b-instruct:
+        context_window: 131_072
+        max_output_tokens: 8_192
+        tools: true
+
+prices:
+  anthropic/claude-opus-5-5: {input: 4_000_000, output: 20_000_000, cached_input: 200_000, cache_creation: 5_000_000}
+  anthropic/claude-sonnet-5-5: {input: 2_000_000, output: 10_000_000, cached_input: 200_000, cache_creation: 2_500_000}
+  anthropic/claude-sonnet-4-6: {input: 3_000_000, output: 15_000_000, cached_input: 300_000, cache_creation: 3_750_000}
+  anthropic/claude-haiku-5-5: {input: 100_000, output: 500_000, cached_input: 10_000, cache_creation: 125_000}
+  anthropic/claude-haiku-4-5: {input: 1_000_000, output: 5_000_000, cached_input: 100_000, cache_creation: 1_250_000}
+  # GPU amortization for the shared inference pool; the inference team owns this rate.
+  triton/llama-3-3-70b-instruct: {input: 150_000, output: 300_000, cached_input: 150_000, cache_creation: 150_000}

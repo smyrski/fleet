@@ -1,0 +1,15 @@
+# Two post_message calls in one turn, then the end: each must be its own message in the
+# run's thread (agent posts are never edited over each other).
+name: slack-posts
+responses:
+  - match:
+      contains: "Trigger source"
+    text: "Reporting as I go."
+    tool_calls:
+      - name: post_message
+        arguments: { text: "e2e post one: looking at the service" }
+      - name: post_message
+        arguments: { text: "e2e post two: the service is fine" }
+  - match:
+      tool: post_message
+    text: "Posted twice."

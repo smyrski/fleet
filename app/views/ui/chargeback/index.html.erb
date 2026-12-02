@@ -1,0 +1,58 @@
+<% content_for :title, "Chargeback #{period}" %>
+<h1>Chargeback <%= period %></h1>
+<p class="filters">
+  <a href="<%= ui_chargeback_path(period: period.previous.to_s) %>">← <%= period.previous %></a>
+  <a href="<%= ui_chargeback_path(period: period.next.to_s) %>"><%= period.next %> →</a>
+</p>
+<% if report.nil? %>
+  <p class="empty">Chargeback needs the Postgres registry.</p>
+<% else %>
+  <p><%= status_badge(report.status) %> <%= chargeback_status(report) %></p>
+  <div class="cards">
+    <div class="card"><div class="value"><%= usd(report.total_usd_micros) %></div><div class="label">charged</div></div>
+    <div class="card"><div class="value"><%= usd(report.adjustments_usd_micros) %></div><div class="label">adjustments from earlier months</div></div>
+    <div class="card"><div class="value"><%= usd(report.unmapped_usd_micros) %></div><div class="label">unmapped to a cost center</div></div>
+  </div>
+  <p><%= reconciliation(report) %></p>
+  <% if report.statements.empty? %>
+    <p class="empty">No spend to charge for <%= period %>.</p>
+  <% else %>
+    <div class="table-wrap">
+      <table class="chargeback-teams">
+        <thead><tr><th>Team</th><th class="num">Charged</th><th class="num">Adjustments</th><th class="num">Unmapped</th><th class="num">Calls</th></tr></thead>
+        <tbody>
+          <% report.statements.each do |statement| %>
+            <tr>
+              <td><a href="<%= ui_chargeback_team_path(statement.team, period: period.to_s) %>"><%= statement.team %></a></td>
+              <td class="num"><%= usd(statement.total_usd_micros) %></td>
+              <td class="num"><%= usd(statement.adjustments_usd_micros) %></td>
+              <td class="num"><%= usd(statement.unmapped_usd_micros) %></td>
+              <td class="num"><%= statement.calls %></td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  <% end %>
+  <h2>Closed months</h2>
+  <% if periods.empty? %>
+    <p class="empty">No month has been closed.</p>
+  <% else %>
+    <div class="table-wrap">
+      <table class="chargeback-periods">
+        <thead><tr><th>Month</th><th>Closed</th><th>By</th><th class="num">Teams</th><th class="num">Charged</th></tr></thead>
+        <tbody>
+          <% periods.each do |closed| %>
+            <tr>
+              <td><a href="<%= ui_chargeback_path(period: closed.period) %>"><%= closed.period %></a></td>
+              <td><%= at(closed.closed_at) %></td>
+              <td><%= closed.closed_by %></td>
+              <td class="num"><%= closed.statements %></td>
+              <td class="num"><%= usd(closed.total_usd_micros) %></td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+  <% end %>
+<% end %>

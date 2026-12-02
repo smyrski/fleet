@@ -1,0 +1,310 @@
+apiVersion: fleet/v1
+kind: Tool
+metadata:
+  name: pagerduty
+  owners: ["@platform-sre"]
+  description: >-
+    Read and act on PagerDuty incidents, on-call and change events through the platform
+    pagerduty tool service (lib/fleet/mcp/pagerduty.rb, ADR-0011), calling the REST API v2.
+spec:
+  # Served by the platform over streamable HTTP at <PLATFORM_MCP_BASE_URL>/pagerduty. No
+  # stdio fallback: the service needs the run's context to lease and scope.
+  #
+  # The bound kv secret holds `token` (a PagerDuty REST API key) and, for the credential
+  # bound to write tools, `from` (the email of the PagerDuty user that writes are attributed
+  # to; PagerDuty requires it on every write). Bind a read-only key to reads and a
+  # full-access key to writes: `credentials: { read: [pd-ro], write: [pd-rw] }`.
+  credentials:
+    - engine: kv
+      inject: PAGERDUTY_TOKEN
+  tools:
+    incidents:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        List incidents, newest first, one compact row each (id, number, status, urgency,
+        priority, service, created, assignees, title). Filter by service, statuses, urgency
+        and an ISO 8601 since/until range; page with limit (max 100) and offset. When the
+        agent pins services, only those services' incidents are listed.
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          service_id:
+            type: string
+            description: PagerDuty service id, e.g. PF9KMXH. Omit for every service the agent may use.
+          statuses:
+            type: array
+            items: { type: string, enum: [triggered, acknowledged, resolved] }
+            description: Incident statuses to include. Omit for all.
+          urgency:
+            type: string
+            enum: [high, low]
+          since:
+            type: string
+            description: Start of the range, ISO 8601 (e.g. 2026-11-12T18:00:00Z).
+          until:
+            type: string
+            description: End of the range, ISO 8601.
+          limit:
+            type: integer
+            minimum: 1
+            maximum: 100
+            description: Rows per page. Defaults to 25.
+          offset:
+            type: integer
+            minimum: 0
+            description: Rows to skip, for the next page. Defaults to 0.
+    incident:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        One incident: its row, url, escalation policy and level, incident key and details,
+        then its latest 10 alerts, its latest 20 timeline entries (log entries, overview)
+        and its latest 5 notes. For a run started by a PagerDuty trigger, the triggering
+        incident's id is `incident.id` in the trigger payload.
+      input_schema:
+        type: object
+        required: [incident_id]
+        additionalProperties: false
+        properties:
+          incident_id:
+            type: string
+            description: PagerDuty incident id, e.g. Q2HSEC0VK4XUN2 (not the incident number).
+    oncall:
+      risk: read
+      timeout: 30s
+      description: >-
+        Who is on call now, by escalation level, for a service (its escalation policy) or for
+        an escalation policy. Give exactly one of service_id and escalation_policy_id.
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          service_id:
+            type: string
+            description: PagerDuty service id.
+          escalation_policy_id:
+            type: string
+            description: PagerDuty escalation policy id.
+    services:
+      risk: read
+      timeout: 30s
+      description: >-
+        Look up services: id, name, status, escalation policy and integrations. When the
+        agent pins services, only those are returned.
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          query:
+            type: string
+            description: Filter by name (substring).
+          limit:
+            type: integer
+            minimum: 1
+            maximum: 100
+            description: Defaults to 25.
+    change_events:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        Recent change events (deploys, config changes) on a service, newest first, with
+        their source, links and a trimmed summary of custom details. service_id is required
+        when the agent pins services.
+      input_schema:
+        type: object
+        additionalProperties: false
+        properties:
+          service_id:
+            type: string
+            description: PagerDuty service id.
+          since:
+            type: string
+            description: Start of the range, ISO 8601.
+          until:
+            type: string
+            description: End of the range, ISO 8601.
+          limit:
+            type: integer
+            minimum: 1
+            maximum: 100
+            description: Defaults to 25.
+    # Writes run with the write binding and are safe to repeat (lib/fleet/mcp/pagerduty/writes.rb),
+    # so they are marked idempotent and a failed attempt may be retried.
+    add_note:
+      risk: write
+      idempotent: true
+      timeout: 30s
+      description: >-
+        Add a note to an incident's timeline. The platform appends a line naming the run and
+        tool call, which is also how a repeat of the same call is recognised and not posted
+        twice.
+      input_schema:
+        type: object
+        required: [incident_id, content]
+        additionalProperties: false
+        properties:
+          incident_id:
+            type: string
+          content:
+            type: string
+            maxLength: 4000
+            description: The note text.
+    acknowledge:
+      risk: write
+      idempotent: true
+      timeout: 30s
+      description: >-
+        Acknowledge an incident. Does nothing for an incident already acknowledged or
+        resolved, and says so.
+      input_schema:
+        type: object
+        required: [incident_id]
+        additionalProperties: false
+        properties:
+          incident_id:
+            type: string
+    reassign:
+      risk: write
+      idempotent: true
+      timeout: 30s
+      description: >-
+        Reassign an incident to these users, or to an escalation policy (give one of
+        user_ids and escalation_policy_id). Does nothing when it is already assigned so.
+      input_schema:
+        type: object
+        required: [incident_id]
+        additionalProperties: false
+        properties:
+          incident_id:
+            type: string
+          user_ids:
+            type: array
+            items: { type: string }
+            description: PagerDuty user ids to assign; replaces the current assignees.
+          escalation_policy_id:
+            type: string
+    escalate:
+      risk: write
+      idempotent: true
+      timeout: 30s
+      description: >-
+        Set an incident's escalation level (absolute, e.g. 2 to page level 2). Does nothing
+        when the incident is already at that level. Read the current level with `incident`.
+      input_schema:
+        type: object
+        required: [incident_id, escalation_level]
+        additionalProperties: false
+        properties:
+          incident_id:
+            type: string
+          escalation_level:
+            type: integer
+            minimum: 1
+    # resolve and create_incident always need a person (ADR-0011 §2): destructive is the
+    # catalog's class for that, which no agent can except; the service also refuses them
+    # without the call's approval token.
+    resolve:
+      risk: destructive
+      idempotent: true
+      timeout: 30s
+      description: >-
+        Resolve an incident, with an optional resolution note. Always waits for a person's
+        approval. Does nothing for an incident already resolved.
+      input_schema:
+        type: object
+        required: [incident_id]
+        additionalProperties: false
+        properties:
+          incident_id:
+            type: string
+          resolution:
+            type: string
+            description: Why it is resolved; shown on the incident.
+    create_incident:
+      risk: destructive
+      idempotent: true
+      timeout: 30s
+      description: >-
+        Open a new incident on a service (pages its on-call). Always waits for a person's
+        approval. The platform sets the incident key from the run and tool call, so a
+        repeat of the same call returns the incident it already opened.
+      input_schema:
+        type: object
+        required: [service_id, title]
+        additionalProperties: false
+        properties:
+          service_id:
+            type: string
+          title:
+            type: string
+            maxLength: 255
+          urgency:
+            type: string
+            enum: [high, low]
+          details:
+            type: string
+            description: The incident body's details.
+          escalation_policy_id:
+            type: string
+            description: Override the service's escalation policy.
+  # Pin with `constraints: { "*": { service_id: [PF9KMXH] } }`. A pin on any pagerduty tool
+  # scopes every pagerduty tool to the pinned services (and escalation policies), including
+  # incidents read or changed by id (lib/fleet/mcp/pagerduty/scope.rb).
+  constraints_schema:
+    service_id: { type: array, items: { type: string } }
+    escalation_policy_id: { type: array, items: { type: string } }
+  # OpenAPPA contracts (design §9.6). Incident titles, details, notes, alert summaries and
+  # change events come from integrations and people outside the platform, so every read
+  # lowers trust and narrows the audience to the organization. Writes return ids and states
+  # only. A note and a new incident carry the run's text to PagerDuty (`egress`), so they
+  # require that the run's data may reach the organization; the state changes only mutate.
+  contracts:
+    incidents:
+      delta: { audience: [internal], trust: suspicious }
+      requires: {}
+      effects: []
+    incident:
+      delta: { audience: [internal], trust: suspicious }
+      requires: {}
+      effects: []
+    oncall:
+      delta: { audience: [internal], trust: suspicious }
+      requires: {}
+      effects: []
+    services:
+      delta: { audience: [internal], trust: suspicious }
+      requires: {}
+      effects: []
+    change_events:
+      delta: { audience: [internal], trust: suspicious }
+      requires: {}
+      effects: []
+    add_note:
+      delta: {}
+      requires: { audience: { contains: [internal] } }
+      effects: [mutate, egress]
+    acknowledge:
+      delta: {}
+      requires: {}
+      effects: [mutate]
+    reassign:
+      delta: {}
+      requires: {}
+      effects: [mutate]
+    escalate:
+      delta: {}
+      requires: {}
+      effects: [mutate]
+    resolve:
+      delta: {}
+      requires: {}
+      effects: [mutate]
+    create_incident:
+      delta: {}
+      requires: { audience: { contains: [internal] } }
+      effects: [mutate, egress]

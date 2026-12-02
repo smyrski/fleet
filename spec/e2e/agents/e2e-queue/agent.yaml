@@ -1,0 +1,42 @@
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-queue
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: Started by a queue trigger on an SQS queue in the e2e ElasticMQ.
+
+# spec/e2e/queue_trigger_spec.rb copies this directory, points `queue` at a fresh queue on
+# the running stack's ElasticMQ, and gives the agent a fresh name, so a kept stack never
+# shares a consumer between examples.
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: queue
+      queue: http://127.0.0.1:9324/000000000000/e2e-orders
+      dedupe_key: "{{ message.order_id }}"
+      batch_size: 5
+      visibility_timeout: 20s
+
+  tools:
+    builtins: [finish]
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 4
+    max_tool_calls: 4
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

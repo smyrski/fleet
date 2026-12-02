@@ -1,0 +1,9 @@
+# Every run answers once, without tools, after the gate "limit" opens. Holding the first
+# turn keeps the first run active, so the trigger's max_parallel (1) refuses the next event.
+name: trigger-limits
+responses:
+  - match:
+      contains: "Trigger source:"
+    hold: limit
+    text: "Looked at the event; nothing else to do."
+    repeat: true

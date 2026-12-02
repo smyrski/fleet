@@ -1,0 +1,66 @@
+# The pagerduty tool service end to end (ADR-0011 §2): a PagerDuty webhook starts the run
+# and the agent acts on the triggering incident through the pagerduty mount. Reads run with
+# a read-only key, writes with a full key whose kv secret also holds the From email; the
+# write key is approval-gated, so the service leases it only for the call that consumes the
+# approval's token. Every pagerduty tool is pinned to the Payments API service.
+# spec/e2e/pagerduty_tools_spec.rb copies this agent with a fresh name and points the
+# credentials' paths at secrets it writes to dev Vault.
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-pdtools
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent for the pagerduty tool service; triages the triggering incident.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: pagerduty
+      event_types: [incident.triggered]
+      services: [PF9KMXH]
+
+  tools:
+    mcp:
+      - ref: pagerduty
+        allow: [incidents, incident, oncall, add_note, acknowledge, resolve]
+        constraints:
+          "*": { service_id: [PF9KMXH] }
+        credentials:
+          read: [pd-ro]
+          write: [pd-rw]
+    builtins: [finish]
+
+  credentials:
+    - name: pd-ro
+      engine: kv
+      path: secret/fleet/e2e/e2e-pdtools/pd-ro
+    - name: pd-rw
+      engine: kv
+      path: secret/fleet/e2e/e2e-pdtools/pd-rw
+      require_approval: true
+
+  approvals:
+    approvers: ["@fleet-platform"]
+    timeout: 10m
+    on_timeout: deny
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 12
+    max_tool_calls: 12
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

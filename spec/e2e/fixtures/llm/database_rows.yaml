@@ -1,0 +1,10 @@
+# Every run started by a database row answers once, without tools, after the gate
+# "db-rows" opens. Holding the first turn keeps the first tick's runs active, so the
+# trigger's max_parallel (2) refuses the third row.
+name: database-rows
+responses:
+  - match:
+      contains: "Trigger source: database"
+    hold: db-rows
+    text: "Reviewed the exhausted payment retry; nothing else to do."
+    repeat: true

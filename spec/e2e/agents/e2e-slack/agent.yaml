@@ -1,0 +1,70 @@
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-slack
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent for the Slack app; asks humans, posts, and runs approval-gated commands.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: slack
+      mention: slackecho                 # "@fleet slackecho <text>"
+    - type: api
+
+  tools:
+    mcp:
+      # A write-up is a write: it waits for an approval, which names the credential the notion
+      # tool service would lease for it, the approval-gated write binding (ADR-0011). The spec
+      # only ever denies it, so the service never leases it.
+      - ref: notion
+        allow: [create_writeup]
+        constraints:
+          create_writeup: { template: investigation }
+        credentials:
+          read: [slack-notion-ro]
+          write: [slack-deploy-token]
+    cli:
+      commands: [echo, printf]
+      policy:
+        require_approval: ["^echo ", "^printf "]
+    builtins: [finish, ask_human, post_message]
+
+  credentials:
+    - name: slack-notion-ro
+      engine: kv
+      path: secret/fleet/e2e/e2e-slack/notion-ro
+    - name: slack-deploy-token
+      engine: kv
+      path: secret/fleet/e2e/e2e-slack/deploy
+      require_approval: true
+
+  approvals:
+    approvers: ["U_APPROVER"]
+    timeout: 10m
+    on_timeout: deny
+
+  output:
+    slack:
+      channel: "#e2e-slack"
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 6
+    max_tool_calls: 6
+    max_wallclock: 10m
+
+  policy:
+    enforcement: observe

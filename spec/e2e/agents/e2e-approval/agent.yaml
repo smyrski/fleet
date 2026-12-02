@@ -1,0 +1,44 @@
+apiVersion: fleet/v1
+kind: Agent
+metadata:
+  name: e2e-approval
+  team: e2e
+  owners: ["@fleet-platform"]
+  description: End-to-end agent whose shell command needs approval; drives a workflow-raised approval.
+
+spec:
+  instructions: agent.md
+
+  model:
+    primary: anthropic/claude-sonnet-4-5
+    params:
+      max_output_tokens: 1024
+
+  triggers:
+    - type: api
+
+  tools:
+    cli:
+      commands: [echo]
+      policy:
+        require_approval: ["^echo "]
+    builtins: [finish]
+
+  sandbox:
+    egress:
+      allow: []
+    lifetime: per_run
+
+  budget:
+    max_usd: 1.00
+    max_turns: 6
+    max_tool_calls: 6
+    max_wallclock: 10m
+
+  approvals:
+    approvers: ["@fleet-platform"]
+    timeout: 10m
+    on_timeout: deny
+
+  policy:
+    enforcement: observe

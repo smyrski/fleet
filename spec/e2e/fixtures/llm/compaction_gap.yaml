@@ -1,0 +1,79 @@
+# Like `compaction`, but turn 6 reports a 250,000-token prompt again, one turn after the
+# first compaction and well inside `compact_min_turn_gap` (10). The next request would
+# not fit, so the workflow compacts a second time (epoch 2) instead of waiting for the
+# gap, and turn 7 only matches a conversation that carries the second summary. Each
+# summary request names the turn it compacts at ("turns up to N").
+name: compaction_gap
+responses:
+  - match:
+      contains: "turns up to 5."
+    text: |-
+      ## Task and trigger
+      Echo six steps.
+      ## Facts learned
+      - STEP 1 echoed
+      ## Actions taken
+      - scripts__echo
+      ## Open questions
+      - none
+    usage: { input_tokens: 900, output_tokens: 60, cache_read_tokens: 0, cache_creation_tokens: 0 }
+  - match:
+      contains: "turns up to 6."
+    text: |-
+      ## Task and trigger
+      Echo six steps.
+      ## Facts learned
+      - STEP 1 and STEP 2 echoed
+      ## Actions taken
+      - scripts__echo
+      ## Open questions
+      - none
+    usage: { input_tokens: 800, output_tokens: 50, cache_read_tokens: 0, cache_creation_tokens: 0 }
+  - match:
+      tool_result: "STEP 6"
+      contains: "[Context compacted at turn 6"
+    text: "Echoed six steps; nothing else to report."
+    usage: { input_tokens: 400, output_tokens: 20, cache_read_tokens: 3000, cache_creation_tokens: 0 }
+  - match:
+      tool_result: "STEP 5"
+      contains: "[Context compacted at turn 5"
+    text: "Step 6."
+    tool_calls:
+      - name: scripts__echo
+        arguments: { text: "step 6" }
+    usage: { input_tokens: 200, output_tokens: 20, cache_read_tokens: 250000, cache_creation_tokens: 0 }
+  - match:
+      tool_result: "STEP 4"
+    text: "Step 5."
+    tool_calls:
+      - name: scripts__echo
+        arguments: { text: "step 5" }
+    usage: { input_tokens: 200, output_tokens: 20, cache_read_tokens: 250000, cache_creation_tokens: 0 }
+  - match:
+      tool_result: "STEP 3"
+    text: "Step 4."
+    tool_calls:
+      - name: scripts__echo
+        arguments: { text: "step 4" }
+    usage: { input_tokens: 200, output_tokens: 20, cache_read_tokens: 3000, cache_creation_tokens: 0 }
+  - match:
+      tool_result: "STEP 2"
+    text: "Step 3."
+    tool_calls:
+      - name: scripts__echo
+        arguments: { text: "step 3" }
+    usage: { input_tokens: 200, output_tokens: 20, cache_read_tokens: 3000, cache_creation_tokens: 0 }
+  - match:
+      tool_result: "STEP 1"
+    text: "Step 2."
+    tool_calls:
+      - name: scripts__echo
+        arguments: { text: "step 2" }
+    usage: { input_tokens: 200, output_tokens: 20, cache_read_tokens: 3000, cache_creation_tokens: 0 }
+  - match:
+      contains: "Trigger source: api"
+    text: "Step 1."
+    tool_calls:
+      - name: scripts__echo
+        arguments: { text: "step 1" }
+    usage: { input_tokens: 1200, output_tokens: 20, cache_read_tokens: 0, cache_creation_tokens: 3000 }

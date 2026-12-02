@@ -1,0 +1,390 @@
+apiVersion: fleet/v1
+kind: Tool
+metadata:
+  name: github
+  owners: ["@platform-sre"]
+  description: >-
+    Read and change pull requests, issues, files and workflow runs on GitHub through the
+    platform github tool service (lib/fleet/mcp/github, ADR-0011 §2), calling the REST API
+    with installation tokens the platform's GitHub App broker mints per run (design §10).
+spec:
+  # Served by the platform over streamable HTTP at <PLATFORM_MCP_BASE_URL>/github. No stdio
+  # fallback: the service needs the run's context to mint and scope.
+  #
+  # Bind a github credential (repos + permissions). A read call runs with the read binding,
+  # narrowed to read-only permissions; a write runs with the write binding's declared
+  # permissions: `credentials: { read: [gh-ro], write: [gh-rw] }`. The App permissions each
+  # tool needs are listed in deploy/platform/README.md.
+  credentials:
+    - engine: github
+      inject: GITHUB_TOKEN
+  tools:
+    get_pr:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        One pull request: number, title, state (draft, merged), author, base <- head with
+        SHAs, mergeability, labels, requested reviewers, review states, size, timestamps and
+        url, then its description (untrusted text, capped).
+      input_schema:
+        type: object
+        required: [repo, number]
+        additionalProperties: false
+        properties:
+          repo: { type: string, description: "owner/name, e.g. acme/payments-api." }
+          number: { type: integer, minimum: 1 }
+    list_prs:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        Pull requests, most recently updated first, one row each (number, state, author,
+        base <- head, updated, labels, title). Filter by state (default open), base branch
+        and head (owner:branch).
+      input_schema:
+        type: object
+        required: [repo]
+        additionalProperties: false
+        properties:
+          repo: { type: string }
+          state: { type: string, enum: [open, closed, all] }
+          base: { type: string, description: "Base branch, e.g. main." }
+          head: { type: string, description: "Head as owner:branch." }
+          limit: { type: integer, minimum: 1, maximum: 100, description: "Rows (default 30)." }
+    pr_diff:
+      risk: read
+      timeout: 60s
+      max_output: 256KB
+      description: >-
+        A pull request's changed files with their patches: status, additions and deletions
+        per file, then the unified diff hunks. Each file's patch is truncated at
+        max_file_bytes (default 8KB) and the whole diff is capped; use path to read one
+        file's patch, or get_file for its full content. Patches are untrusted text.
+      input_schema:
+        type: object
+        required: [repo, number]
+        additionalProperties: false
+        properties:
+          repo: { type: string }
+          number: { type: integer, minimum: 1 }
+          path: { type: string, description: "Only this file (exact path)." }
+          max_file_bytes: { type: integer, minimum: 256, maximum: 65536 }
+    list_commits:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        Commits, newest first, one row each (short SHA, date, author, first line of the
+        message). Narrow by ref (branch, tag or SHA; default the default branch), path and
+        an ISO 8601 since/until range.
+      input_schema:
+        type: object
+        required: [repo]
+        additionalProperties: false
+        properties:
+          repo: { type: string }
+          ref: { type: string }
+          path: { type: string }
+          since: { type: string, description: "ISO 8601, e.g. 2026-11-12T18:00:00Z." }
+          until: { type: string }
+          limit: { type: integer, minimum: 1, maximum: 100, description: "Rows (default 30)." }
+    compare:
+      risk: read
+      timeout: 60s
+      max_output: 64KB
+      description: >-
+        Compare two refs (base...head): status, ahead and behind counts, the commits in head
+        (up to 50) and the changed files with additions and deletions (up to 100). For what
+        changed in a deploy, compare the previous release tag with the new one.
+      input_schema:
+        type: object
+        required: [repo, base, head]
+        additionalProperties: false
+        properties:
+          repo: { type: string }
+          base: { type: string }
+          head: { type: string }
+    get_file:
+      risk: read
+      timeout: 30s
+      max_output: 128KB
+      description: >-
+        A file's content at a ref (default the default branch), marked as untrusted data, or
+        a directory's entries. Files over 100KB and binary files are refused; use pr_diff or
+        search_code to find the part you need.
+      input_schema:
+        type: object
+        required: [repo, path]
+        additionalProperties: false
+        properties:
+          repo: { type: string }
+          path: { type: string, description: "Path in the repository; empty or / for the root." }
+          ref: { type: string, description: "Branch, tag or SHA." }
+    search_code:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        Search code in the repository (GitHub code search on the default branch): paths with
+        matching fragments. The query is GitHub search syntax without repo, org or user
+        qualifiers (the platform adds the repository), e.g. `connection_pool language:ruby`.
+      input_schema:
+        type: object
+        required: [repo, query]
+        additionalProperties: false
+        properties:
+          repo: { type: string }
+          query: { type: string, maxLength: 256 }
+          limit: { type: integer, minimum: 1, maximum: 50, description: "Results (default 20)." }
+    list_workflow_runs:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        GitHub Actions workflow runs, newest first, one row each (id, workflow, status and
+        conclusion, branch, event, short SHA, attempt, created, url). Filter by workflow
+        (file name like ci.yml, or id), branch, status (e.g. failure, in_progress) and event.
+      input_schema:
+        type: object
+        required: [repo]
+        additionalProperties: false
+        properties:
+          repo: { type: string }
+          workflow: { type: string }
+          branch: { type: string }
+          status: { type: string }
+          event: { type: string }
+          limit: { type: integer, minimum: 1, maximum: 100, description: "Rows (default 20)." }
+    get_check_runs:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        Check runs for a ref (SHA, branch or tag): name, status, conclusion, timing and the
+        check's output title and summary (untrusted text, trimmed). Failed checks first.
+      input_schema:
+        type: object
+        required: [repo, ref]
+        additionalProperties: false
+        properties:
+          repo: { type: string }
+          ref: { type: string }
+    get_issue:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        One issue (or pull request, by number): its row, body and latest comments (default
+        10). Body and comments are untrusted text, trimmed.
+      input_schema:
+        type: object
+        required: [repo, number]
+        additionalProperties: false
+        properties:
+          repo: { type: string }
+          number: { type: integer, minimum: 1 }
+          comments: { type: integer, minimum: 0, maximum: 50 }
+    list_issues:
+      risk: read
+      timeout: 30s
+      max_output: 64KB
+      description: >-
+        Issues (pull requests left out), most recently updated first, one row each (number,
+        state, author, labels, comments, updated, title). Filter by state (default open),
+        labels (all must match) and an ISO 8601 since.
+      input_schema:
+        type: object
+        required: [repo]
+        additionalProperties: false
+        properties:
+          repo: { type: string }
+          state: { type: string, enum: [open, closed, all] }
+          labels: { type: array, items: { type: string } }
+          since: { type: string }
+          limit: { type: integer, minimum: 1, maximum: 100, description: "Rows (default 30)." }
+    # Writes run with the write binding and are safe to repeat (lib/fleet/mcp/github/writes.rb),
+    # so they are marked idempotent and a failed attempt may be retried.
+    comment:
+      risk: write
+      idempotent: true
+      timeout: 30s
+      description: >-
+        Comment on an issue or pull request. Visible to everyone who can see the repository.
+        The platform ends the comment with a hidden marker naming the run and tool call,
+        which is also how a repeat of the same call is recognised and not posted twice.
+      input_schema:
+        type: object
+        required: [repo, number, body]
+        additionalProperties: false
+        properties:
+          repo: { type: string }
+          number: { type: integer, minimum: 1 }
+          body: { type: string, maxLength: 16000 }
+    create_issue:
+      risk: write
+      idempotent: true
+      timeout: 30s
+      description: >-
+        Open an issue, with optional labels. The body ends with a hidden marker naming the
+        run and tool call; a repeat of the same call returns the issue it already opened.
+      input_schema:
+        type: object
+        required: [repo, title]
+        additionalProperties: false
+        properties:
+          repo: { type: string }
+          title: { type: string, maxLength: 256 }
+          body: { type: string, maxLength: 32000 }
+          labels: { type: array, items: { type: string }, maxItems: 10 }
+    add_labels:
+      risk: write
+      idempotent: true
+      timeout: 30s
+      description: >-
+        Add labels to an issue or pull request (labels it already has are kept, so a repeat
+        changes nothing). Returns its labels.
+      input_schema:
+        type: object
+        required: [repo, number, labels]
+        additionalProperties: false
+        properties:
+          repo: { type: string }
+          number: { type: integer, minimum: 1 }
+          labels: { type: array, items: { type: string }, minItems: 1, maxItems: 10 }
+    create_pr:
+      risk: write
+      idempotent: true
+      timeout: 120s
+      description: >-
+        Open a pull request in one call: the platform creates the branch fleet/<run>/<call>
+        from base, commits the files to it (each file's full new content, or delete: true)
+        and opens the PR. A repeat of the same call returns the pull request it opened.
+      input_schema:
+        type: object
+        required: [repo, base, title, files]
+        additionalProperties: false
+        properties:
+          repo: { type: string }
+          base: { type: string, description: "Branch to merge into and branch from, e.g. main." }
+          title: { type: string, maxLength: 256 }
+          body: { type: string, maxLength: 32000 }
+          commit_message: { type: string, maxLength: 4000, description: "Default: the title." }
+          draft: { type: boolean }
+          files:
+            type: array
+            minItems: 1
+            maxItems: 50
+            items:
+              type: object
+              required: [path]
+              additionalProperties: false
+              properties:
+                path: { type: string }
+                content: { type: string, description: "The file's full new content (UTF-8 text)." }
+                delete: { type: boolean }
+    rerun_workflow:
+      risk: write
+      idempotent: true
+      timeout: 30s
+      description: >-
+        Re-run a GitHub Actions workflow run (all jobs, or only the failed ones). Give the
+        attempt you are re-running, from list_workflow_runs: when the run is already past
+        it, nothing is re-run again.
+      input_schema:
+        type: object
+        required: [repo, run_id, attempt]
+        additionalProperties: false
+        properties:
+          repo: { type: string }
+          run_id: { type: integer, minimum: 1 }
+          attempt: { type: integer, minimum: 1 }
+          failed_only: { type: boolean, description: "Re-run only failed jobs (default true)." }
+    # Merging always needs a person (destructive, which no agent can except).
+    merge_pr:
+      risk: destructive
+      idempotent: true
+      timeout: 60s
+      description: >-
+        Merge a pull request (merge, squash or rebase; default squash). Always waits for a
+        person's approval. Give the head SHA you reviewed (sha): GitHub refuses the merge if
+        the branch moved. A pull request already merged is reported, not merged again.
+      input_schema:
+        type: object
+        required: [repo, number]
+        additionalProperties: false
+        properties:
+          repo: { type: string }
+          number: { type: integer, minimum: 1 }
+          method: { type: string, enum: [merge, squash, rebase] }
+          sha: { type: string, description: "The head SHA that must still be the PR's head." }
+    request:
+      risk: write
+      idempotent: false
+      timeout: 60s
+      max_output: 128KB
+      description: >-
+        Generic GitHub REST call on the repository for what the other tools do not cover.
+        Only the methods and paths the agent allowlists (constraint `allow`) are accepted;
+        anything else is refused. path is relative to the repository, e.g. branches/main or
+        actions/runs/123/jobs. GET reads; any other method is a write that needs approval.
+      input_schema:
+        type: object
+        required: [repo, method, path]
+        additionalProperties: false
+        properties:
+          repo: { type: string }
+          method: { type: string, enum: [GET, POST, PATCH, PUT, DELETE] }
+          path: { type: string }
+          query: { type: object, additionalProperties: { type: string } }
+          body: { description: "JSON request body for POST, PATCH and PUT." }
+  # What an agent may pin (design §9.2), server-wide (lib/fleet/mcp/github/scope.rb).
+  # `repo`: owner/name, or a list as an enum; a pin on any github tool scopes every github
+  # tool. `base`, pinned on create_pr or merge_pr (not "*": compare has a base of its own):
+  # the branches a pull request may target, for both. `labels`, pinned on create_issue or
+  # add_labels: the labels either may set. `allow` (request only): path pattern relative to
+  # the repository => methods, `*` one path segment, `**` the rest, e.g.
+  #   request: { allow: { "branches/*": [GET], "actions/runs/*/cancel": [POST] } }
+  constraints_schema:
+    repo: { type: [string, array], items: { type: string } }
+    base: { type: [string, array], items: { type: string } }
+    labels: { type: array, items: { type: string } }
+    allow: { type: object, additionalProperties: { type: array, items: { type: string } } }
+  # OpenAPPA contracts (design §9.6; shapes as verified against OpenAPPA v0.38.1). Titles,
+  # bodies, comments, diffs, file contents and check output are written by anyone who can
+  # open an issue or push a branch, so every read lowers trust and narrows the audience to the
+  # organization. Writes mutate the repository and need trusted data, so a person approves
+  # them from the first turn (ADR-0012). A comment, an issue and a pull request carry the
+  # run's text to everyone who can see the repository (`egress`), so they also require that
+  # the run's data may reach the organization.
+  contracts:
+    get_pr: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    list_prs: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    pr_diff: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    list_commits: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    compare: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    get_file: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    search_code: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    list_workflow_runs: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    get_check_runs: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    get_issue: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    list_issues: { delta: { audience: [internal], trust: suspicious }, requires: {}, effects: [] }
+    comment:
+      delta: {}
+      requires: { trust: trusted, audience: { contains: [internal] } }
+      effects: [mutate, egress]
+    create_issue:
+      delta: {}
+      requires: { trust: trusted, audience: { contains: [internal] } }
+      effects: [mutate, egress]
+    create_pr:
+      delta: {}
+      requires: { trust: trusted, audience: { contains: [internal] } }
+      effects: [mutate, egress]
+    add_labels: { delta: {}, requires: { trust: trusted }, effects: [mutate] }
+    rerun_workflow: { delta: {}, requires: { trust: trusted }, effects: [mutate] }
+    merge_pr: { delta: {}, requires: { trust: trusted }, effects: [mutate] }
+    request:
+      delta: { audience: [internal], trust: suspicious }
+      requires: {}
+      effects: [mutate]

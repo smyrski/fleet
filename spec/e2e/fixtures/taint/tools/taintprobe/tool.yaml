@@ -1,0 +1,37 @@
+# A catalog server for taint escalation (spec/e2e/taint_escalation_spec.rb, design §16).
+# The spec copies this repo and points `url` at a probe MCP server in the spec process. Its
+# contracts are the taint policy the workflow follows (the plan's TaintSpec), the same
+# ones the generated appa.toml carries:
+#   fetch   reads untrusted text: a finished fetch lowers the run's trust to suspicious
+#   deploy  a write that needs trusted data: free at the start, an approval after a fetch
+apiVersion: fleet/v1
+kind: Tool
+metadata:
+  name: taintprobe
+  owners: ["@fleet-platform"]
+  description: Probe tools for the taint escalation end-to-end spec.
+spec:
+  transport: streamable
+  url: http://127.0.0.1:9/taintprobe
+  tools:
+    fetch:
+      risk: read
+      timeout: 30s
+      description: Fetch a page of untrusted text.
+      input_schema:
+        type: object
+        properties: { url: { type: string } }
+        required: [url]
+        additionalProperties: false
+    deploy:
+      risk: write
+      timeout: 30s
+      description: Deploy a version.
+      input_schema:
+        type: object
+        properties: { version: { type: string } }
+        required: [version]
+        additionalProperties: false
+  contracts:
+    fetch: { delta: { trust: suspicious }, requires: {}, effects: [] }
+    deploy: { delta: {}, requires: { trust: trusted }, effects: [mutate] }

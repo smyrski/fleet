@@ -1,0 +1,14 @@
+{
+  "event": {
+    "id": "01DEN2LZ0F5XQ1S7W3E9R6T2YU",
+    "event_type": "pagey.ping",
+    "resource_type": "pagey",
+    "occurred_at": "2026-11-12T18:40:00.000Z",
+    "agent": null,
+    "client": null,
+    "data": {
+      "message": "Hello from your friend Pagey!",
+      "type": "ping"
+    }
+  }
+}

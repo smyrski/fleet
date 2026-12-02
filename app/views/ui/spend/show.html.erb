@@ -1,0 +1,30 @@
+<% content_for :title, "Spend" %>
+<h1>Spend</h1>
+<p><a href="<%= ui_chargeback_path %>">Chargeback statements by month</a></p>
+<% if agents.empty? %>
+  <p class="empty">No cost records this month.</p>
+<% else %>
+  <h2>By team</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Team</th><th class="num">Today</th><th class="num">This month</th></tr></thead>
+      <tbody>
+        <% teams.each do |row| %>
+          <tr>
+            <td><a href="<%= ui_team_path(row.key) %>"><%= row.key %></a></td>
+            <td class="num"><%= usd(row.today_micros) %></td>
+            <td class="num"><%= usd(row.month_micros) %></td>
+          </tr>
+        <% end %>
+        <% total = Ui::SpendRow.total(teams, key: "All teams") %>
+        <tr>
+          <th><%= total.key %></th>
+          <th class="num"><%= usd(total.today_micros) %></th>
+          <th class="num"><%= usd(total.month_micros) %></th>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <h2>By agent</h2>
+  <%= render "ui/shared/spend_by_agent", agents: agents, quotas: nil %>
+<% end %>
