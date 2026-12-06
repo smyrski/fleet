@@ -50,7 +50,7 @@ gem "aws-sdk-sqs", "1.122.0", require: false
 # AWS service APIs for the `aws` platform tool service (lib/fleet/mcp/aws, ADR-0011 §2),
 # exact pins compatible with aws-sdk-core 3.263; required lazily on a tool call, so the CLI
 # never loads them
-gem "aws-sdk-autoscaling", "1.173.0", require: false
+gem "aws-sdk-autoscaling", "1.181.0", require: false
 gem "aws-sdk-cloudtrail", "1.133.0", require: false
 gem "aws-sdk-cloudwatch", "1.154.0", require: false
 gem "aws-sdk-ec2", "1.663.0", require: false
