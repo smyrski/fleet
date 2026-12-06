@@ -110,8 +110,8 @@ GEM
     aws-sdk-health (1.111.0)
       aws-sdk-core (~> 3, >= 3.263.0)
       aws-sigv4 (~> 1.5)
-    aws-sdk-rds (1.329.0)
-      aws-sdk-core (~> 3, >= 3.263.0)
+    aws-sdk-rds (1.339.0)
+      aws-sdk-core (~> 3, >= 3.270.0)
       aws-sigv4 (~> 1.5)
     aws-sdk-sqs (1.122.0)
       aws-sdk-core (~> 3, >= 3.260.0)
@@ -535,7 +535,7 @@ DEPENDENCIES
   aws-sdk-ecs (= 1.254.0)
   aws-sdk-elasticloadbalancingv2 (= 1.172.0)
   aws-sdk-health (= 1.111.0)
-  aws-sdk-rds (= 1.329.0)
+  aws-sdk-rds (= 1.339.0)
   aws-sdk-sqs (= 1.122.0)
   dotenv
   importmap-rails
