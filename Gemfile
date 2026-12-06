@@ -57,7 +57,7 @@ gem "aws-sdk-ec2", "1.663.0", require: false
 gem "aws-sdk-ecs", "1.254.0", require: false
 gem "aws-sdk-elasticloadbalancingv2", "1.172.0", require: false
 gem "aws-sdk-health", "1.111.0", require: false
-gem "aws-sdk-rds", "1.329.0", require: false
+gem "aws-sdk-rds", "1.339.0", require: false
 
 # Observability
 gem "logger"
