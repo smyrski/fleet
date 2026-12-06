@@ -54,7 +54,7 @@ gem "aws-sdk-autoscaling", "1.181.0", require: false
 gem "aws-sdk-cloudtrail", "1.140.0", require: false
 gem "aws-sdk-cloudwatch", "1.154.0", require: false
 gem "aws-sdk-ec2", "1.663.0", require: false
-gem "aws-sdk-ecs", "1.254.0", require: false
+gem "aws-sdk-ecs", "1.261.0", require: false
 gem "aws-sdk-elasticloadbalancingv2", "1.172.0", require: false
 gem "aws-sdk-health", "1.111.0", require: false
 gem "aws-sdk-rds", "1.339.0", require: false
