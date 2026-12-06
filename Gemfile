@@ -43,7 +43,7 @@ gem "vault"
 
 # AWS credentials for fleet's own processes (IRSA web identity via STS); required lazily by
 # Fleet::AwsCredentials so the CLI never loads it
-gem "aws-sdk-core", "~> 3.263", require: false
+gem "aws-sdk-core", "~> 3.273", require: false
 # Amazon SQS for queue triggers (design §7.5), consumed by the control worker with the same
 # credential chain; required lazily by the SQS queue adapter
 gem "aws-sdk-sqs", "1.122.0", require: false
